@@ -1782,9 +1782,16 @@ class Xray(Base):
                                      "privateKey": r["private"], "shortIds": [sid]}
         elif sec == "tls":
             host = par.get("host") or node["host"]
+            le = f"/etc/letsencrypt/live/{host}"
+            if a.sh(["test", "-f", le + "/fullchain.pem"], check=False)[0] == 0:
+                cert, key = le + "/fullchain.pem", le + "/privkey.pem"
+            else:
+                cert, key = f"{p.state}/tls.crt", f"{p.state}/tls.key"
+                if not a.exists(cert):
+                    a.sh(["openssl", "req", "-x509", "-nodes", "-days", "3650", "-newkey", "rsa:2048",
+                          "-keyout", key, "-out", cert, "-subj", f"/CN={host}"], check=True)
             ss["tlsSettings"] = {"serverName": sni, "certificates": [{
-                "certificatePath": f"/etc/letsencrypt/live/{host}/fullchain.pem",
-                "keyPath": f"/etc/letsencrypt/live/{host}/privkey.pem"}]}
+                "certificatePath": cert, "keyPath": key}]}
         if net == "ws":
             ss["wsSettings"] = {"path": str(par.get("path") or "/"), "host": str(par.get("host") or "")}
         elif net == "httpupgrade":
