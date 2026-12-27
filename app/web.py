@@ -16,6 +16,7 @@ import json
 import os
 import re
 import secrets
+import threading
 import time
 from collections import defaultdict
 from pathlib import Path
@@ -682,6 +683,15 @@ def create_app(db_path: str | None = None) -> FastAPI:
 
     app.state.conn = conn
     app.state.secret = secret
+
+    def _auto_sync_artifacts():
+        try:
+            if not core.list_artifacts():
+                artifacts_sync.sync_from_github(core.db_conn(), "system:auto")
+        except Exception:
+            pass
+
+    threading.Thread(target=_auto_sync_artifacts, daemon=True).start()
     return app
 
 

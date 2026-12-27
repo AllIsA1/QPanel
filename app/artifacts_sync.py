@@ -10,10 +10,12 @@ import re
 import tarfile
 import urllib.error
 import urllib.request
+import zipfile
 
 from app import core
 
 DEFAULT_REPO = "yanisplugg/yptun"
+XRAY_REPO = "XTLS/Xray-core"
 GZ_ARTIFACT_RE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*-linux-(amd64|arm64)\.gz)$")
 
 
@@ -152,6 +154,7 @@ def sync_from_github(
         core.save_artifact(name, data)
         saved.append(name)
 
+    saved += _sync_xray(token, arch_filter)
     if not saved:
         raise core.PanelError(
             "no_panel_artifacts",
@@ -162,3 +165,34 @@ def sync_from_github(
 
     core._audit(conn, actor, "sync_github_artifacts", None, None, {"tag": rel_tag, "count": len(saved), "arch": arch_filter})
     return rel_tag, sorted(saved)
+
+
+XRAY_ASSETS = {"amd64": "Xray-linux-64.zip", "arm64": "Xray-linux-arm64-v8a.zip"}
+
+
+def _sync_xray(token: str, arch_filter: str) -> list[str]:
+    """Xray-core из его репозитория: бинарь xray -> xray-server-linux-<arch>.gz."""
+    try:
+        rel = _fetch_json(f"https://api.github.com/repos/{XRAY_REPO}/releases/latest", token)
+    except Exception:
+        return []
+    urls = {a.get("name"): a.get("browser_download_url") for a in rel.get("assets") or []}
+    saved: list[str] = []
+    for arch, zip_name in XRAY_ASSETS.items():
+        if arch_filter != "all" and arch != arch_filter:
+            continue
+        url = urls.get(zip_name)
+        if not url:
+            continue
+        try:
+            raw = _download_bytes(url, token, timeout=300)
+            with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+                member = next(n for n in zf.namelist() if n == "xray" or n.endswith("/xray"))
+                data = zf.read(member)
+            if data[:4] != b"\x7fELF":
+                continue
+            core.save_artifact(f"xray-server-linux-{arch}.gz", gzip.compress(data, 9))
+            saved.append(f"xray-server-linux-{arch}.gz")
+        except Exception:
+            continue
+    return saved
