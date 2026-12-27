@@ -1741,10 +1741,10 @@ class Xray(Base):
         rc, out = a.sh([f"{p.bin}/{self.exe}", "x25519"], check=False)
         priv = pub = ""
         for line in out.splitlines():
-            if line.startswith("PrivateKey:"):
-                priv = line.split(":", 1)[1].strip()
-            if line.startswith("PublicKey:"):
-                pub = line.split(":", 1)[1].strip()
+            if "PrivateKey" in line:
+                priv = line.split(":", 1)[-1].strip()
+            elif "PublicKey" in line:
+                pub = line.split(":", 1)[-1].strip()
         if not priv or not pub:
             raise ValueError("xray x25519 не выдал ключевую пару")
         data = {"private": priv, "public": pub, "sid": uuid.uuid4().hex[:16]}
