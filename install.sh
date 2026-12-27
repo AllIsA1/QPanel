@@ -1,0 +1,188 @@
+#!/usr/bin/env bash
+# QPanel — установка одной командой, без Docker и без клиента YPtun.
+#
+#   bash <(curl -fsSL https://raw.githubusercontent.com/AllIsA1/QPanel/main/install.sh)
+#
+# Скрипт сам спросит адрес панели, порт, логин и пароль — Enter принимает дефолты.
+set -euo pipefail
+
+BRANCH="main"; DIR="/opt/qpanel"
+REPO="https://github.com/AllIsA1/QPanel.git"
+
+# ---------- прогресс-бар ----------
+exec 3>&1
+if [[ -w /dev/tty ]]; then exec 3>/dev/tty; fi
+BAR_W=40
+PREV=0; TICK_PID=""
+
+draw() { # draw ПРОЦЕНТЫ ПОДПИСЬ
+  local p=$1 label=$2 filled bar pad i
+  (( p > 100 )) && p=100
+  filled=$(( BAR_W * p / 100 ))
+  bar=""; for ((i=0;i<filled;i++)); do bar+="█"; done
+  pad=""; for ((i=filled;i<BAR_W;i++)); do pad+="░"; done
+  printf "\r[%s%s] %3d%% %s\033[K" "$bar" "$pad" "$p" "$label" >&3
+}
+
+tick() { # tick ДОСТИЖЕНИЕ ПОДПИСЬ — фоновое плавное движение до достижения
+  local cap=$1 label=$2
+  ( local c=$PREV
+    while (( c < cap )); do
+      c=$((c + 1)); draw "$c" "$label"
+      sleep 0.12
+    done ) &
+  TICK_PID=$!
+}
+
+fail() { # fail ЭТАП — показать ошибку и выйти
+  echo; echo "ОШИБКА на этапе: $1" >&3
+  [[ -s /tmp/qpanel-install.log ]] && tail -25 /tmp/qpanel-install.log >&3
+  exit 1
+}
+
+step() { # step ПРОЦЕНТЫ ПОДПИСЬ КОМАНДА... — вывод в реальном времени
+  local p=$1 label=$2; shift 2
+  tick "$(( p > 2 ? p - 2 : 0 ))" "$label"
+  set +e
+  "$@" </dev/null 2>&1 | tee /tmp/qpanel-install.log >&3
+  local rc=${PIPESTATUS[0]}
+  set -e
+  kill "$TICK_PID" 2>/dev/null; wait "$TICK_PID" 2>/dev/null || true
+  if (( rc != 0 )); then fail "$label"; fi
+  PREV=$p; draw "$p" "$label"
+}
+# ----------------------------------
+
+ask() { # ask ПЕРЕМЕННАЯ "подсказка" [по умолчанию]
+  local __v="$1" __p="$2" __d="${3:-}" __a=""
+  if [[ -r /dev/tty ]]; then read -r -p "$__p" __a </dev/tty; else read -r -p "$__p" __a; fi
+  [[ -n "$__a" ]] || __a="$__d"
+  printf -v "$__v" '%s' "$__a"
+}
+
+[[ $EUID == 0 ]] || { echo "Запустите от root: sudo bash …" >&2; exit 1; }
+. /etc/os-release
+[[ "${ID:-}" == debian || "${ID:-}" == ubuntu ]] || { echo "Требуется Debian или Ubuntu" >&2; exit 1; }
+
+ask HOST "Адрес панели (IP или домен) [0.0.0.0]: " "0.0.0.0"
+ask PORT "Порт панели [8081]: " "8081"
+ask ADMIN_USER "Логин администратора [admin]: " "admin"
+if [[ -r /dev/tty ]]; then read -r -s -p "Пароль администратора [admin]: " ADMIN_PASS </dev/tty; else read -r -s -p "Пароль администратора [admin]: " ADMIN_PASS; fi
+echo
+[[ -n "$ADMIN_PASS" ]] || ADMIN_PASS="admin"
+[[ "$PORT" =~ ^[0-9]{1,5}$ ]] && (( PORT >= 1 && PORT <= 65535 )) || { echo "Некорректный порт: $PORT" >&2; exit 1; }
+
+URL="http://$HOST"
+[[ "$PORT" != "80" ]] && URL="$URL:$PORT"
+
+export DEBIAN_FRONTEND=noninteractive
+
+step 45 "Проверка зависимостей…" bash -c '
+  need=0
+  command -v python3 >/dev/null || need=1
+  command -v git >/dev/null || need=1
+  python3 -m venv --help >/dev/null 2>&1 || need=1
+  if [[ $need == 1 ]]; then
+    apt-get update -qq -o Acquire::ForceIPv4=true || apt-get update -qq
+    apt-get install -y -qq python3 git python3-venv
+  fi
+'
+
+step 55 "Загрузка QPanel…" bash -c "
+  if [[ -d '$DIR/.git' ]]; then git -C '$DIR' pull --quiet --ff-only
+  else git clone --quiet --branch '$BRANCH' '$REPO' '$DIR' && git -C '$DIR' remote add upstream 'https://github.com/yanisplugg/yptun.git' 2>/dev/null || true; fi
+"
+
+step 80 "Установка Python-пакетов…" bash -c "
+  [[ -x '$DIR/venv/bin/python' ]] || python3 -m venv '$DIR/venv'
+  '$DIR/venv/bin/pip' install --retries 3 --timeout 30 -r '$DIR/requirements.txt'
+"
+
+step 90 "Настройка…" bash -c "
+  install -d -m 700 /etc/qpanel /srv/qpanel/data /srv/qpanel/artifacts
+  if [[ ! -f /etc/qpanel/panel.env ]]; then
+    secret() { od -An -N48 -tx1 /dev/urandom | tr -d ' \n'; }
+    ( umask 077; printf 'PANEL_SECRET=%s\nPANEL_SESSION_SECRET=%s\nPANEL_PUBLIC_URL=%s\nPANEL_DB=/srv/qpanel/panel.db\nQPANEL_UPDATE_FILE=/srv/qpanel/update.request\n' \
+      \"\$(secret)\" \"\$(secret)\" '$URL' > /etc/qpanel/panel.env )
+  fi
+  cd '$DIR' && PANEL_ADMIN_PASSWORD='$ADMIN_PASS' '$DIR/venv/bin/python' -m app.cli create-admin '$ADMIN_USER' 2>/dev/null || true
+"
+
+step 96 "Запуск сервиса…" bash -c "
+cat > /etc/systemd/system/qpanel.service <<EOS
+[Unit]
+Description=QPanel
+After=network.target
+
+[Service]
+WorkingDirectory=$DIR
+EnvironmentFile=/etc/qpanel/panel.env
+ExecStart=$DIR/venv/bin/uvicorn app.web:get_app --factory --host 0.0.0.0 --port $PORT --proxy-headers
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+EOS
+cat > /usr/local/bin/qpanel-update.sh <<'UPD'
+#!/usr/bin/env bash
+# Обновление из GitHub Releases: ставится только новый тег, иначе — пропуск.
+set -u
+API="https://api.github.com/repos/AllUser/QPanel/releases/latest"
+DIR=/srv/qpanel
+ver() { sed 's/^v//' <<<"$1"; }
+newer() { # newer A B — A новее B?
+  [[ "$1" == "$2" ]] && return 1
+  [[ "$(printf '%s\n%s\n' "$(ver "$1")" "$(ver "$2")" | sort -V | tail -1)" == "$(ver "$1")" ]]
+}
+while sleep 5; do
+  [[ -f $DIR/update.request ]] || continue
+  rm -f $DIR/update.request
+  {
+    echo "== $(date -Is) обновление запросено =="
+    tag=$(curl -fsSL --retry 2 "$API" | grep -o '"tag_name": *"[^"]*"' | head -1 | cut -d'"' -f4)
+    cur=$(cat $DIR/VERSION 2>/dev/null || echo 0.0.0)
+    echo "установлено: $cur, последний релиз: ${tag:-?}"
+    if [[ -z "$tag" ]]; then echo "GitHub недоступен — пропуск"; exit 0; fi
+    if ! newer "$tag" "$cur"; then echo "нет новой версии — пропуск"; exit 0; fi
+    tmp=$(mktemp -d)
+    if ! curl -fsSL "https://github.com/AllUser/QPanel/archive/refs/tags/$tag.tar.gz" | tar xz -C "$tmp"; then
+      echo "ошибка скачивания $tag"; rm -rf "$tmp"; exit 1
+    fi
+    src="$tmp/QPanel-$(ver "$tag")"
+    cp -a "$src"/. "$DIR"/
+    rm -rf "$tmp"
+    cd "$DIR" && venv/bin/pip install --quiet -r requirements.txt
+    systemctl restart qpanel.service
+    echo "== установлено $tag, панель перезапущена =="
+  } >>/var/log/qpanel-update.log 2>&1
+done
+UPD
+chmod +x /usr/local/bin/qpanel-update.sh
+cat > /etc/systemd/system/qpanel-updater.service <<'UPDS'
+[Unit]
+Description=QPanel updater
+After=network.target
+
+[Service]
+ExecStart=/usr/local/bin/qpanel-update.sh
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+UPDS
+systemctl daemon-reload
+systemctl enable qpanel-updater.service qpanel.service
+systemctl start --no-block qpanel-updater.service
+systemctl start --no-block qpanel.service
+sleep 2
+systemctl is-active --quiet qpanel.service && echo "qpanel.service активен" || systemctl status qpanel.service --no-pager -l | tail -15
+"
+
+draw 100 "Готово"
+echo
+echo "QPanel запущен: $URL/admin/"
+echo "Логин: $ADMIN_USER"
+echo "Пароль: $ADMIN_PASS"
+echo "Обновление: кнопка «Обновить» на странице «Обзор»"
+echo "Синхронизация с YPtun: cd /srv/qpanel && git fetch upstream && git merge upstream/main"
