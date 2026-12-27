@@ -1810,8 +1810,8 @@ class Xray(Base):
         value = json.dumps(cfg, sort_keys=True)
         if a.exists(path) and a.read(path) == value:
             return False
-        a.sh([f"{p.bin}/{self.exe}", "run", "-test", "-c", "/dev/stdin"], stdin=value)
         a.write(path, value, 0o600)
+        a.sh([f"{p.bin}/{self.exe}", "run", "-test", "-c", path])
         return True
 
     def files(self, node, p):
