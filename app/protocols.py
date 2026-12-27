@@ -12,6 +12,7 @@ import hashlib
 import hmac
 import json
 import re
+import uuid
 import zlib
 from dataclasses import dataclass
 from urllib.parse import quote, urlencode, urlsplit
@@ -422,8 +423,13 @@ def naive(node, p, ctx):
 
 
 # --- 13. VLESS (внешний Xray / sing-box): TCP / xHTTP / WS / gRPC / HTTPUpgrade + REALITY / TLS / none
+def _vless_uuid(ctx: Ctx) -> str:
+    """Детерминированный UUID из внутреннего ID пользователя: Xray требует UUID-формат."""
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"qpanel:{ctx.user_uuid}"))
+
+
 def vless(node: dict, p: dict, ctx: Ctx) -> str:
-    user_id = str(p.get("uuid") or "").strip() or ctx.user_uuid
+    user_id = str(p.get("uuid") or "").strip() or _vless_uuid(ctx)
     port = int(p.get("public_port") or node["port"])
     net = str(p.get("type") or "tcp").strip().lower()
     security = str(p.get("security") or "reality").strip().lower()
@@ -720,7 +726,7 @@ FORMS = {
                    _f("key", "Ключ (64 hex)", "secret", "", "Пусто - создаётся на узле"),
                    _f("extra_rooms", "Мультикомната: дополнительные комнаты", "rooms", "", "До 4 дополнительных комнат, провайдеры могут быть разными. Узел запускает по процессу olcRTC на комнату, клиент раздаёт соединения по комнатам по кругу, и скорость складывается. Ключ в строке можно не указывать: возьмётся ключ узла. Памяти нужно больше: лимит растёт по числу комнат"),
                    _f("auth_token", "Токен аккаунта провайдера", "secret", "", "Необязательно"), _f("dns", "DNS узла", "text", "8.8.8.8:53"), MEM]},
-    "vless": {"deploy": False, "net": "tcp", "port": 443,
+    "vless": {"deploy": True, "artifact": "xray-server", "net": "tcp", "port": 443,
               "about": "Внешний узел VLESS (Xray / sing-box): TCP, xHTTP (splithttp), WebSocket, gRPC, HTTPUpgrade с REALITY или TLS. Серверная часть ставится отдельно.",
               "fields": [
                   _f("public_port", "Порт для клиентов", "int", "", "Пусто — порт узла"),
