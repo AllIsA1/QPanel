@@ -562,7 +562,7 @@ def create_app(db_path: str | None = None) -> FastAPI:
             "SELECT n.id, n.name, n.protocol, n.params, n.install, n.service, n.desired, n.enabled, COALESCE(s.name, n.host) AS server_name "
             "FROM nodes n LEFT JOIN servers s ON s.id=n.server_id ORDER BY n.protocol, n.id") if protocols.is_deployed(r["protocol"], r["params"])]
         return page(request, "artifacts.html", a=a, role=a["role"], items=core.list_artifacts(), nodes=nodes,
-                    panel_version=artifacts_sync.latest_tag() or artifacts_sync.panel_version(),
+                    panel_version=(artifacts_sync.latest_tag() or artifacts_sync.panel_version()).lstrip("vV"),
                     wanted=[(k, v["artifact"], v["net"]) for k, v in protocols.FORMS.items() if v.get("deploy")])
 
     @app.post("/admin/artifacts/sync-github")
