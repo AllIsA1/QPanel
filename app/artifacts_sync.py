@@ -67,14 +67,29 @@ def _resolve_release(repo: str, tag: str, token: str = "") -> dict:
                 return _fetch_json(f"https://api.github.com/repos/{repo}/releases/tags/{clean_tag}", token)
             raise
 
-    version = panel_version()
-    for candidate in (f"v{version}", version):
-        try:
-            return _fetch_json(f"https://api.github.com/repos/{repo}/releases/tags/{candidate}", token)
-        except urllib.error.HTTPError as e:
-            if e.code != 404:
-                raise
     return _fetch_json(f"https://api.github.com/repos/{repo}/releases/latest", token)
+
+
+_LATEST_CACHE = {"t": 0.0, "tag": ""}
+
+
+def latest_tag(repo: str = "") -> str:
+    """Тег последнего релиза репозитория ядер (YPtun), кэш 10 минут."""
+    import time
+
+    repo = (repo or os.environ.get("QPANEL_GITHUB_REPO", DEFAULT_REPO)).strip()
+    now = time.time()
+    if _LATEST_CACHE["tag"] and now - _LATEST_CACHE["t"] < 600:
+        return _LATEST_CACHE["tag"]
+    try:
+        rel = _fetch_json(f"https://api.github.com/repos/{repo}/releases/latest")
+        tag = (rel.get("tag_name") or "").strip()
+        if tag:
+            _LATEST_CACHE.update(t=now, tag=tag)
+            return tag
+    except Exception:
+        pass
+    return _LATEST_CACHE["tag"]
 
 
 def sync_from_github(
