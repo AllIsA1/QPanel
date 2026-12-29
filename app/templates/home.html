@@ -5,17 +5,29 @@
 <div class="page-head overview-head">
   <div><h1>Обзор сети<span class="heading-dot" aria-hidden="true">.</span></h1><p class="lead">Вся инфраструктура. В одном пространстве.</p></div>
   <div class="inline" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-    {% if update %}<span class="badge {{ 'ok' if update.up_to_date else 'warn' }}" title="{{ update.subject or '' }}">QPanel {{ update.latest or update.sha }}{% if not update.up_to_date %} · обновите{% endif %}</span>{% endif %}
+    {% if update %}<span id="upd-badge" class="badge {{ 'ok' if update.up_to_date else 'warn' }}" title="{{ update.subject or '' }}">QPanel {{ update.latest or update.sha }}{% if not update.up_to_date %} · обновите{% endif %}</span>{% endif %}
     {% if role == 'admin' %}
-    <form id="upd-form" method="post" action="/admin/update" style="margin:0"><button class="btn ghost">{{ icon('refresh', 15) }}{{ 'Обновить панель' if update and not update.up_to_date else 'Проверить обновления' }}</button></form>
+    <form id="upd-form" method="post" action="/admin/update" style="margin:0" data-outdated="{{ '1' if update and not update.up_to_date else '0' }}">
+    <button id="upd-btn" class="btn ghost">{{ icon('refresh', 15) }}<span id="upd-label">{{ 'Обновить панель' if update and not update.up_to_date else 'Проверить обновления' }}</span></button></form>
     <script>
-    (function(){var f=document.getElementById('upd-form');if(!f)return;f.addEventListener('submit',function(e){e.preventDefault();var b=f.querySelector('button');b.disabled=true;
-      fetch(f.action,{method:'POST',credentials:'same-origin'}).then(function(r){return r.json()}).then(function(j){
-        var t=document.createElement('div');t.className='flash '+(j.ok?'good':'err')+' toast';t.setAttribute('role','status');
-        t.innerHTML='<div class="fl-body"><b></b></div><i class="fl-bar"></i>';t.querySelector('b').textContent=j.message;
-        var m=document.querySelector('main');m.insertBefore(t,m.firstChild);
-        if(j.ok)setTimeout(function(){location.reload()},45000);else b.disabled=false;
-      }).catch(function(){b.disabled=false});});})();
+    (function(){var f=document.getElementById('upd-form');if(!f)return;var b=document.getElementById('upd-btn'),lb=document.getElementById('upd-label'),bg=document.getElementById('upd-badge');
+      function toast(ok,msg){var t=document.createElement('div');t.className='flash '+(ok?'good':'err')+' toast';t.setAttribute('role','status');
+        t.innerHTML='<div class="fl-body"><b></b></div><i class="fl-bar"></i>';t.querySelector('b').textContent=msg;
+        var m=document.querySelector('main');m.insertBefore(t,m.firstChild);}
+      function apply(){b.disabled=true;
+        fetch(f.action,{method:'POST',credentials:'same-origin'}).then(function(r){return r.json()}).then(function(j){
+          toast(j.ok,j.message);
+          if(j.ok)setTimeout(function(){location.reload()},45000);else b.disabled=false;
+        }).catch(function(){b.disabled=false});}
+      function check(){b.disabled=true;
+        fetch('/admin/update/check',{credentials:'same-origin'}).then(function(r){return r.json()}).then(function(j){
+          b.disabled=false;
+          if(j.up_to_date){toast(true,'Установлена последняя версия QPanel '+(j.latest||j.sha));return;}
+          f.dataset.outdated='1';lb.textContent='Обновить панель';
+          if(bg){bg.className='badge warn';bg.title=j.subject||'';bg.textContent='QPanel '+(j.latest||j.sha)+' · обновите';}
+          toast(false,'Доступна QPanel '+(j.latest||j.sha)+' — нажмите «Обновить панель»');
+        }).catch(function(){b.disabled=false;toast(false,'Не удалось проверить обновления');});}
+      f.addEventListener('submit',function(e){e.preventDefault();f.dataset.outdated==='1'?apply():check();});})();
     </script>
     {% endif %}
     <a class="btn" href="/admin/servers">{{ icon('plus', 17) }}Добавить сервер</a>

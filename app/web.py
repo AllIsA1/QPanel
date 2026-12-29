@@ -415,6 +415,10 @@ def create_app(db_path: str | None = None) -> FastAPI:
     async def update_status(a=Depends(admin)):
         return update.status() or {"sha": "?", "up_to_date": True, "error": "каталог панели не git-репозиторий"}
 
+    @app.get("/admin/update/check", include_in_schema=False)
+    async def update_check(a=Depends(admin)):
+        return update.status(force=True)  # кнопка «Проверить»: мимо кэша
+
     @app.post("/admin/update", include_in_schema=False)
     async def update_apply(a=Depends(admin)):
         # хост-апдейтер следит за маркером и ставит новый релиз из GitHub

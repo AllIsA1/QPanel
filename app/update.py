@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 import urllib.request
 
@@ -26,17 +27,8 @@ def _ver_tuple(v: str) -> tuple:
         return (0,)
 
 
-def _latest_release() -> tuple[str, str]:
-    """(tag, html_url) последнего релиза GitHub, кэш 10 минут."""
-    cache = os.path.join(CACHE_DIR, "release-check.json")
-    try:
-        with open(cache) as f:
-            d = json.load(f)
-        if time.time() - d.get("t", 0) < 600:
-            return d.get("tag", ""), d.get("url", "")
-    except (OSError, ValueError):
-        pass
-    tag = url = ""
+def _fetch_latest() -> tuple[str, str]:
+    """(tag, url) последнего релиза: GitHub API, при неудаче — atom-лента (без лимитов)."""
     try:
         req = urllib.request.Request(
             f"https://api.github.com/repos/{REPO}/releases/latest",
@@ -44,26 +36,55 @@ def _latest_release() -> tuple[str, str]:
         with urllib.request.urlopen(req, timeout=8) as r:
             d = json.load(r)
         tag, url = d.get("tag_name", ""), d.get("html_url", "")
+        if tag:
+            return tag, url
     except Exception:
-        return tag, url
+        pass
+    try:
+        req = urllib.request.Request(f"https://github.com/{REPO}/releases.atom",
+                                     headers={"User-Agent": "QPanel"})
+        with urllib.request.urlopen(req, timeout=8) as r:
+            feed = r.read().decode("utf-8", "replace")
+        m = re.search(r"<id>tag:github\.com,2008:Repository/\d+/([^<]+)</id>", feed)
+        if m:
+            return m.group(1), f"https://github.com/{REPO}/releases"
+    except Exception:
+        pass
+    return "", ""
+
+
+def _latest_release(force: bool = False) -> tuple[str, str, str]:
+    """(tag, html_url, ошибка). Кэш 10 минут; неудачи не кэшируются."""
+    cache = os.path.join(CACHE_DIR, "release-check.json")
+    if not force:
+        try:
+            with open(cache) as f:
+                d = json.load(f)
+            if time.time() - d.get("t", 0) < 600:
+                return d.get("tag", ""), d.get("url", ""), ""
+        except (OSError, ValueError):
+            pass
+    tag, url = _fetch_latest()
+    if not tag:
+        return "", "", "нет связи с GitHub"
     try:
         os.makedirs(CACHE_DIR, exist_ok=True)
         with open(cache, "w") as f:
             json.dump({"t": time.time(), "tag": tag, "url": url}, f)
     except OSError:
         pass
-    return tag, url
+    return tag, url, ""
 
 
-def status() -> dict:
+def status(force: bool = False) -> dict:
     v = _local_version()
-    tag, url = _latest_release()
+    tag, url, err = _latest_release(force)
     latest = tag.lstrip("vV")
     up_to_date = True
     if latest and _ver_tuple(latest) > _ver_tuple(v):
         up_to_date = False
     return {"sha": v, "date": "", "up_to_date": up_to_date,
-            "behind": 0, "subject": url or "нет связи с GitHub", "latest": latest or v}
+            "behind": 0, "subject": url or err, "latest": latest or v}
 
 
 def apply() -> dict:

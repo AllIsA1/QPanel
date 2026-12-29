@@ -141,6 +141,7 @@ while sleep 5; do
   {
     echo "== $(date -Is) обновление запросено =="
     tag=$(curl -fsSL --retry 2 "$API" | grep -o '"tag_name": *"[^"]*"' | head -1 | cut -d'"' -f4)
+  [[ -z "$tag" ]] && tag=$(curl -fsSL "https://github.com/AllIsA1/QPanel/releases.atom" | grep -o 'Repository/[0-9]*/[^<]*' | head -1 | sed 's|Repository/[0-9]*/||')
     cur=$(cat $DIR/VERSION 2>/dev/null || echo 0.0.0)
     echo "установлено: $cur, последний релиз: ${tag:-?}"
     if [[ -z "$tag" ]]; then echo "GitHub недоступен — пропуск"; exit 0; fi
