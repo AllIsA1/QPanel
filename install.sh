@@ -128,7 +128,7 @@ cat > /usr/local/bin/qpanel-update.sh <<'UPD'
 #!/usr/bin/env bash
 # Обновление из GitHub Releases: ставится только новый тег, иначе — пропуск.
 set -u
-API="https://api.github.com/repos/AllUser/QPanel/releases/latest"
+API="https://api.github.com/repos/AllIsA1/QPanel/releases/latest"
 DIR=/srv/qpanel
 ver() { sed 's/^v//' <<<"$1"; }
 newer() { # newer A B — A новее B?
@@ -146,7 +146,7 @@ while sleep 5; do
     if [[ -z "$tag" ]]; then echo "GitHub недоступен — пропуск"; exit 0; fi
     if ! newer "$tag" "$cur"; then echo "нет новой версии — пропуск"; exit 0; fi
     tmp=$(mktemp -d)
-    if ! curl -fsSL "https://github.com/AllUser/QPanel/archive/refs/tags/$tag.tar.gz" | tar xz -C "$tmp"; then
+    if ! curl -fsSL "https://github.com/AllIsA1/QPanel/archive/refs/tags/$tag.tar.gz" | tar xz -C "$tmp"; then
       echo "ошибка скачивания $tag"; rm -rf "$tmp"; exit 1
     fi
     src="$tmp/QPanel-$(ver "$tag")"
