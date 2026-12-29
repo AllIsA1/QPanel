@@ -434,10 +434,17 @@ def vless(node: dict, p: dict, ctx: Ctx) -> str:
     net = str(p.get("type") or "tcp").strip().lower()
     security = str(p.get("security") or "reality").strip().lower()
     q: list[tuple[str, str]] = [("type", net), ("encryption", "none"), ("security", security)]
-    if p.get("flow"):
-        q.append(("flow", str(p["flow"]).strip()))
-    if p.get("sni"):
-        q.append(("sni", str(p["sni"]).strip()))
+    # дефолты серверного рецепта Xray (agent/recipes.py): TCP+REALITY => vision, sni www.microsoft.com
+    flow = str(p.get("flow") or "").strip()
+    if not flow and security == "reality" and net == "tcp":
+        flow = "xtls-rprx-vision"
+    if flow:
+        q.append(("flow", flow))
+    sni = str(p.get("sni") or "").strip()
+    if not sni and security == "reality":
+        sni = "www.microsoft.com"
+    if sni:
+        q.append(("sni", sni))
     if p.get("fp"):
         q.append(("fp", str(p["fp"]).strip()))
     if p.get("alpn"):

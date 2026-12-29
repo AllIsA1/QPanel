@@ -1754,7 +1754,8 @@ class Xray(Base):
     def facts(self, a, node, p):
         try:
             r = json.loads(a.read(f"{p.secrets}/reality.json"))
-            return {"pbk": r["public"], "sid": r["sid"]}
+            sni = str((node.get("params") or {}).get("sni") or "www.microsoft.com")
+            return {"pbk": r["public"], "sid": r["sid"], "sni": sni}
         except Exception:
             return {}
 
