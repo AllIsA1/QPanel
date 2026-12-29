@@ -126,23 +126,24 @@ WantedBy=multi-user.target
 EOS
 cat > /usr/local/bin/qpanel-update.sh <<'UPD'
 #!/usr/bin/env bash
-# Обновление из GitHub Releases: ставится только новый тег, иначе — пропуск.
+# Обновление из GitHub Releases. Код панели: /opt/qpanel, маркер: /srv/qpanel/update.request.
 set -u
 API="https://api.github.com/repos/AllIsA1/QPanel/releases/latest"
-DIR=/srv/qpanel
+CODE=/opt/qpanel
+MARKER=/srv/qpanel/update.request
 ver() { sed 's/^v//' <<<"$1"; }
 newer() { # newer A B — A новее B?
   [[ "$1" == "$2" ]] && return 1
   [[ "$(printf '%s\n%s\n' "$(ver "$1")" "$(ver "$2")" | sort -V | tail -1)" == "$(ver "$1")" ]]
 }
 while sleep 5; do
-  [[ -f $DIR/update.request ]] || continue
-  rm -f $DIR/update.request
+  [[ -f $MARKER ]] || continue
+  rm -f $MARKER
   {
     echo "== $(date -Is) обновление запросено =="
     tag=$(curl -fsSL --retry 2 "$API" | grep -o '"tag_name": *"[^"]*"' | head -1 | cut -d'"' -f4)
-  [[ -z "$tag" ]] && tag=$(curl -fsSL "https://github.com/AllIsA1/QPanel/releases.atom" | grep -o 'Repository/[0-9]*/[^<]*' | head -1 | sed 's|Repository/[0-9]*/||')
-    cur=$(cat $DIR/VERSION 2>/dev/null || echo 0.0.0)
+    [[ -z "$tag" ]] && tag=$(curl -fsSL "https://github.com/AllIsA1/QPanel/releases.atom" | grep -o 'Repository/[0-9]*/[^<]*' | head -1 | sed 's|Repository/[0-9]*/||')
+    cur=$(cat $CODE/VERSION 2>/dev/null || echo 0.0.0)
     echo "установлено: $cur, последний релиз: ${tag:-?}"
     if [[ -z "$tag" ]]; then echo "GitHub недоступен — пропуск"; exit 0; fi
     if ! newer "$tag" "$cur"; then echo "нет новой версии — пропуск"; exit 0; fi
@@ -151,9 +152,9 @@ while sleep 5; do
       echo "ошибка скачивания $tag"; rm -rf "$tmp"; exit 1
     fi
     src="$tmp/QPanel-$(ver "$tag")"
-    cp -a "$src"/. "$DIR"/
+    cp -a "$src"/. "$CODE"/
     rm -rf "$tmp"
-    cd "$DIR" && venv/bin/pip install --quiet -r requirements.txt
+    cd "$CODE" && venv/bin/pip install --quiet -r requirements.txt
     systemctl restart qpanel.service
     echo "== установлено $tag, панель перезапущена =="
   } >>/var/log/qpanel-update.log 2>&1
@@ -186,4 +187,4 @@ echo "QPanel запущен: $URL/admin/"
 echo "Логин: $ADMIN_USER"
 echo "Пароль: $ADMIN_PASS"
 echo "Обновление: кнопка «Обновить» на странице «Обзор»"
-echo "Синхронизация с YPtun: cd /srv/qpanel && git fetch upstream && git merge upstream/main"
+echo "Синхронизация с YPtun: cd /opt/qpanel && git fetch upstream && git merge upstream/main"

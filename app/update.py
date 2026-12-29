@@ -88,11 +88,26 @@ def status(force: bool = False) -> dict:
 
 
 def apply() -> dict:
-    """Запрос на обновление: хост-апдейтер подхватит файл и поставит новый релиз."""
+    """Обновление: маркер для хост-апдейтера + собственный апдейт (не зависит от него).
+
+    host_update.py ставит последний тег из GitHub Releases сам: скачивает архив,
+    перезаписывает файлы панели, обновляет зависимости и перезапускает сервис.
+    Процесс detached — панель умрёт при рестарте сервиса, это нормально.
+    """
+    import subprocess
+    import sys
+
     marker = os.environ.get("QPANEL_UPDATE_FILE", "/srv/qpanel/update.request")
     try:
         with open(marker, "w") as f:
             f.write(str(time.time()))
+    except OSError:
+        pass  # маркер не обязателен: собственный апдейт сработает независимо
+
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "host_update.py")
+    try:
+        subprocess.Popen([sys.executable, script], stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True, cwd=SRC)
     except OSError as exc:
         return {"ok": False, "message": f"Updater недоступен: {exc}"}
     return {"ok": True, "message": "Обновление запущено. Панель перезапустится через минуту — обновите страницу позже."}
