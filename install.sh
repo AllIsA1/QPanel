@@ -89,8 +89,10 @@ step 45 "Проверка зависимостей…" bash -c '
 '
 
 step 55 "Загрузка QPanel…" bash -c "
+  # shallow: полная история репо ~600 МБ, рабочее дерево ~1 МБ
+  clone() { timeout 600 git clone --quiet --depth 1 --branch '$BRANCH' '$REPO' '$DIR' && git -C '$DIR' remote add upstream 'https://github.com/yanisplugg/yptun.git' 2>/dev/null || true; }
   if [[ -d '$DIR/.git' ]]; then git -C '$DIR' pull --quiet --ff-only
-  else git clone --quiet --branch '$BRANCH' '$REPO' '$DIR' && git -C '$DIR' remote add upstream 'https://github.com/yanisplugg/yptun.git' 2>/dev/null || true; fi
+  else rm -rf '$DIR'; clone; fi
 "
 
 step 80 "Установка Python-пакетов…" bash -c "
