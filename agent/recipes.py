@@ -1576,6 +1576,7 @@ class Xray(Base):
             if "PrivateKey" in line:
                 priv = line.split(":", 1)[-1].strip()
             elif "PublicKey" in line:
+                # Xray 26 prints "Password (PublicKey): <key>" instead of "PublicKey: <key>".
                 pub = line.split(":", 1)[-1].strip()
         if not priv or not pub:
             raise ValueError("xray x25519 не выдал ключевую пару")
@@ -1600,7 +1601,11 @@ class Xray(Base):
         sec = str(par.get("security") or "reality")
         fp = str(par.get("fp") or "chrome")
         flow = str(par.get("flow") or "")
-        clients = [{"id": _uuid5(u["user_id"]), "email": str(u["user_id"])} for u in users]
+        shared_uuid = str(par.get("uuid") or "").strip()
+        if shared_uuid:
+            clients = [{"id": shared_uuid, "email": "shared"}]
+        else:
+            clients = [{"id": _uuid5(u["user_id"]), "email": str(u["user_id"])} for u in users]
         if not clients:
             clients = [{"id": _uuid5(0), "email": "disabled"}]
         if flow:
@@ -1611,8 +1616,12 @@ class Xray(Base):
                 c["flow"] = "xtls-rprx-vision"
         ss = {"network": net, "security": sec, "fingerprint": fp}
         if sec == "reality":
-            ss["realitySettings"] = {"dest": f"{sni}:443", "serverNames": [sni],
-                                     "privateKey": r["private"], "shortIds": [sid]}
+            ss["realitySettings"] = {
+                "dest": f"{sni}:443",
+                "serverNames": [sni],
+                "privateKey": r["private"],
+                "shortIds": [sid],
+            }
         elif sec == "tls":
             host = par.get("host") or node["host"]
             le = f"/etc/letsencrypt/live/{host}"
@@ -1623,8 +1632,7 @@ class Xray(Base):
                 if not a.exists(cert):
                     a.sh(["openssl", "req", "-x509", "-nodes", "-days", "3650", "-newkey", "rsa:2048",
                           "-keyout", key, "-out", cert, "-subj", f"/CN={host}"], check=True)
-            ss["tlsSettings"] = {"serverName": sni, "certificates": [{
-                "certificatePath": cert, "keyPath": key}]}
+            ss["tlsSettings"] = {"serverName": sni, "certificates": [{"certificatePath": cert, "keyPath": key}]}
         if net == "ws":
             ss["wsSettings"] = {"path": str(par.get("path") or "/"), "host": str(par.get("host") or "")}
         elif net == "httpupgrade":
@@ -1632,17 +1640,26 @@ class Xray(Base):
         elif net == "grpc":
             ss["grpcSettings"] = {"serviceName": str(par.get("service_name") or "")}
         elif net in ("xhttp", "splithttp"):
-            ss["xhttpSettings"] = {"path": str(par.get("path") or "/"), "host": str(par.get("host") or ""),
-                                   "mode": str(par.get("xhttp_mode") or "auto")}
-        cfg = {"log": {"level": "warning"},
-               "inbounds": [{"port": int(node["port"]), "protocol": "vless",
-                             "settings": {"clients": clients, "decryption": "none"},
-                             "streamSettings": ss}],
-               "outbounds": [{"protocol": "freedom", "tag": "direct"}]}
+            ss["xhttpSettings"] = {
+                "path": str(par.get("path") or "/"),
+                "host": str(par.get("host") or ""),
+                "mode": str(par.get("xhttp_mode") or "auto"),
+            }
+        cfg = {
+            "log": {"level": "warning"},
+            "inbounds": [{
+                "port": int(node["port"]),
+                "protocol": "vless",
+                "settings": {"clients": clients, "decryption": "none"},
+                "streamSettings": ss,
+            }],
+            "outbounds": [{"protocol": "freedom", "tag": "direct"}],
+        }
         path = f"{p.etc}/xray.json"
         value = json.dumps(cfg, sort_keys=True)
         if a.exists(path) and a.read(path) == value:
             return False
+        # Write config to disk first: xray does not read /dev/stdin reliably.
         a.write(path, value, 0o600)
         a.sh([f"{p.bin}/{self.exe}", "run", "-test", "-c", path])
         return True

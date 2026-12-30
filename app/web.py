@@ -504,10 +504,12 @@ def create_app(db_path: str | None = None) -> FastAPI:
         server = extra.server_of_node(conn, nid)
         node.update(stats=json.loads(row["stats"] or "{}"), stats_at=row["stats_at"], online=bool(server and server["online"]),
                     traffic_used_bytes=row["traffic_used_bytes"])
+        preview_val, preview_err = protocols.preview_link(node, secret)
         return dict(node=node, server=server, versions=versions, logs=logs, spec=spec, extra=extra_keys,
                     series=extra.usage_series(conn, 14, nid),
                     node_hosts=[h for h in extra.host_list(conn) if h["node_id"] == nid],
                     artifacts=[x for x in core.list_artifacts() if x["name"].startswith(spec.get("artifact", "\0"))],
+                    preview_link=preview_val, preview_error=preview_err,
                     panel_url=public_url, **more)
 
     @app.get("/admin/nodes/{nid}", response_class=HTMLResponse)
@@ -529,6 +531,46 @@ def create_app(db_path: str | None = None) -> FastAPI:
                                  port=port or spec.get("port", 443), params=protocols.form_defaults(protocol), enabled=True)
         return RedirectResponse(f"/admin/nodes/{res['node_id']}", 303)
 
+    @app.post("/admin/nodes/import-link")
+    async def node_import_link(request: Request, a=Depends(admin)):
+        form = await request.form()
+        raw_links = str(form.get("links") or "").strip()
+        fallback_name = str(form.get("name") or "").strip()
+        lines = [ln.strip() for ln in raw_links.splitlines() if ln.strip() and not ln.strip().startswith("#")]
+        if not lines:
+            raise core.PanelError("bad_link", "вставьте хотя бы одну ссылку подключения")
+        created: list[dict] = []
+        errors_list: list[str] = []
+        existing = {n["name"] for n in core.list_nodes(conn)}
+        for idx, line in enumerate(lines, 1):
+            try:
+                parsed = protocols.parse_share_link(line, fallback_name=fallback_name if len(lines) == 1 else "")
+                base_name = parsed["name"] or f"{parsed['protocol']}-{idx}"
+                name = base_name
+                suffix = 2
+                while name in existing:
+                    tail = f" #{suffix}"
+                    name = (base_name[: max(1, 60 - len(tail))] + tail)
+                    suffix += 1
+                res = core.save_node(
+                    conn, a_op(a),
+                    name=name, protocol=parsed["protocol"], host=parsed["host"],
+                    port=int(parsed["port"]), params=parsed["params"], enabled=True,
+                )
+                existing.add(name)
+                created.append(res)
+            except Exception as exc:
+                errors_list.append(f"строка {idx}: {exc}")
+        if not created:
+            raise core.PanelError("bad_link", "Не удалось импортировать ссылки: " + "; ".join(errors_list))
+        msg = f"Импортировано узлов: {len(created)}."
+        if errors_list:
+            msg += " Пропущено: " + "; ".join(errors_list[:3])
+        request.session["flash_ok"] = msg
+        if len(created) == 1:
+            return RedirectResponse(f"/admin/nodes/{created[0]['node_id']}", 303)
+        return RedirectResponse("/admin/nodes", 303)
+
     @app.post("/admin/nodes/{nid}/settings")
     async def node_settings(nid: int, request: Request, a=Depends(admin)):
         form = await request.form()
@@ -544,8 +586,14 @@ def create_app(db_path: str | None = None) -> FastAPI:
         name = str(form.get("name", "")).strip()[:60] or node["name"]
         if name != node["name"] and conn.execute("SELECT 1 FROM nodes WHERE name=?", (name,)).fetchone():
             raise core.PanelError("bad_name", f"название «{name}» уже занято")
+        try:
+            port_val = int(form.get("port", node["port"]))
+        except (TypeError, ValueError):
+            raise core.PanelError("bad_port", "порт должен быть числом от 1 до 65535")
+        if not 1 <= port_val <= 65535:
+            raise core.PanelError("bad_port", "порт должен быть от 1 до 65535")
         core.save_node(conn, a_op(a), node_id=nid, name=name, protocol=node["protocol"], host=str(form.get("host", node["host"])).strip(),
-                       port=int(form.get("port", node["port"])), params={**keep, **params}, enabled=bool(form.get("enabled")))
+                       port=port_val, params={**keep, **params}, enabled=bool(form.get("enabled")))
         request.session["flash_ok"] = "Настройки сохранены новой версией. Агент применит их на узле сам."
         return RedirectResponse(f"/admin/nodes/{nid}", 303)
 

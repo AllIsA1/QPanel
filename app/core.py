@@ -952,15 +952,18 @@ def save_artifact(name: str, data: bytes) -> None:
     os.replace(path + ".part", path)
 
 
-def delete_artifact(name: str) -> None:
+def delete_artifact(name: str) -> bool:
+    """Удаляет файл серверной части по безопасному имени. Возвращает True, если файл был удалён."""
     import os
-    if not ARTIFACT_NAME.match(name):
-        raise PanelError("bad_name", "имя файла: латиница, цифры, точка, дефис, подчёркивание")
+    if not ARTIFACT_NAME.match(name or ""):
+        raise PanelError("bad_name", "некорректное имя файла артефакта")
     path = os.path.join(artifact_dir(), name)
     if not os.path.isfile(path):
-        raise PanelError("not_found", "файл не найден", 404)
+        return False
     os.remove(path)
-    _sha_cache.pop(path, None)
+    for key in [k for k in _sha_cache if k[0] == path]:
+        _sha_cache.pop(key, None)
+    return True
 
 
 def node_command(db, op: Op, node_id: int, action: str, arg: str = "") -> dict:
