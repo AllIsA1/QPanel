@@ -10,18 +10,21 @@ LOG=/tmp/qpanel-install.log
 : > "$LOG"
 trap "echo \"=== $(date -Is) ПРЕРВАНО/ВЫХОД rc=$? строка=$LINENO ===\" >> $LOG" EXIT
 
-# Запуск через curl|bash: перекачиваем себя целиком (с cache-buster'ом,
-# иначе GitHub raw отдаст старую кеш-копию) и выполняем уже с диска.
-if [[ ! -f "${BASH_SOURCE[0]:-}" ]]; then
-  DL=/tmp/qpanel-install.sh
-  echo "[install] качаю себя на $DL …"
-  curl -fsSL --retry 3 -o "$DL" \
-    "https://raw.githubusercontent.com/AllIsA1/QPanel/main/install.sh?t=$(date +%s)" \
-  || curl -fsSL -o "$DL" \
-    "https://cdn.jsdelivr.net/gh/AllIsA1/QPanel@main/install.sh" \
-  || { echo "[install] не удалось скачать ни с одного зеркала:"; df -h /tmp / | tail -n +1; exit 1; }
-  echo "[install] запускаю $(wc -l < "$DL") строк"
-  exec bash "$DL"
+# Запуск через curl|bash: скачиваем себя в первый доступный каталог и выполняем.
+if [[ -z "${QPANEL_BOOTSTRAP:-}" && ! -f "${BASH_SOURCE[0]:-}" ]]; then
+  export QPANEL_BOOTSTRAP=1
+  URL="https://raw.githubusercontent.com/AllIsA1/QPanel/main/install.sh?t=$(date +%s)"
+  for DL in /tmp/qpanel-install.sh /dev/shm/qpanel-install.sh /var/tmp/qpanel-install.sh "$HOME/.qpanel-install.sh"; do
+    echo "[install] качаю себя на $DL …"
+    if curl -fsSL --retry 2 -o "$DL" "$URL" 2>/dev/null; then
+      echo "[install] запускаю $(wc -l < "$DL") строк"
+      exec bash "$DL"
+    fi
+    echo "[install] не вышло ($DL), пробую следующее"
+  done
+  echo "[install] ни один каталог не подошёл — запускаю потоком"
+  curl -fsSL --retry 3 "$URL" | bash
+  exit $?
 fi
 
 BRANCH="main"; DIR="/opt/qpanel"
