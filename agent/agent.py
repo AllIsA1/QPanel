@@ -305,6 +305,7 @@ class Agent:
         for line in self._proc("/etc/os-release").splitlines():
             if line.startswith("PRETTY_NAME="):
                 out["os"] = line.split("=", 1)[1].strip('"')[:60]
+        out["arch"] = self.arch()  # amd64/arm64: панель сверяет, какой файл ядра нужен узлу
         if node.get("protocol") == "trusttunnel":
             info = self.tt_cascade()
             if info:

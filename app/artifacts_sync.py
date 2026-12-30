@@ -161,15 +161,18 @@ def _go_build(repo: str, ref: str, pkg: str, out: str, env_extra: dict | None = 
         return res
 
 
-def fetch_core(key: str) -> dict:
-    """Скачивает ядро протокола из его источника и кладёт в каталог артефактов."""
+def fetch_core(key: str, arch: str = "all") -> dict:
+    """Скачивает ядро протокола из его источника и кладёт в каталог артефактов.
+    arch: "all" - обе архитектуры, иначе только указанная."""
     spec = CORES[key]
     kind, artifact = spec["kind"], spec["artifact"]
     if kind == "xray":
         rel = _release("XTLS/Xray-core")
         out = {}
-        for arch, name in (("amd64", "Xray-linux-64.zip"), ("arm64", "Xray-linux-arm64-v8a.zip")):
-            out[arch] = _gz(_zip_member(_download(_asset(rel, name)), "xray"))
+        for a, name in (("amd64", "Xray-linux-64.zip"), ("arm64", "Xray-linux-arm64-v8a.zip")):
+            if arch not in ("all", a):
+                continue
+            out[a] = _gz(_zip_member(_download(_asset(rel, name)), "xray"))
     elif kind == "singbox":
         rel = _release("SagerNet/sing-box")
         tag = (rel.get("tag_name") or "").lstrip("v")
@@ -188,10 +191,10 @@ def fetch_core(key: str) -> dict:
     elif kind == "masterdns":
         rel = _release("masterking32/MasterDnsVPN")
         out = {}
-        for arch, name in (("amd64", "MasterDnsVPN_Server_Linux_AMD64.tar.gz"), ("arm64", "MasterDnsVPN_Server_Linux_ARM64.tar.gz")):
+        for a, name in (("amd64", "MasterDnsVPN_Server_Linux_AMD64.tar.gz"), ("arm64", "MasterDnsVPN_Server_Linux_ARM64.tar.gz")):
             with tarfile.open(fileobj=io.BytesIO(_download(_asset(rel, name))), mode="r:gz") as tf:
                 m = next(m for m in tf.getmembers() if m.isfile() and m.name.split("/")[-1].startswith("MasterDnsVPN_Server"))
-                out[arch] = _gz(tf.extractfile(m).read())
+                out[a] = _gz(tf.extractfile(m).read())
     elif kind == "trusttunnel":
         rel = _release("TrustTunnel/TrustTunnel")
         tag = (rel.get("tag_name") or "").lstrip("v")
@@ -223,6 +226,11 @@ def fetch_core(key: str) -> dict:
         out = _go_build("ghostlane-project/olcrtc", _OLCRTC_TAG, "./cmd/olcrtc", "olcrtc")
     else:
         raise RuntimeError(f"неизвестный тип ядра: {kind}")
+    if arch in ("amd64", "arm64"):
+        picked = {a: d for a, d in out.items() if a == arch}
+        if not picked:
+            raise RuntimeError(f"для {artifact} нет сборки {arch}")
+        out = picked
     saved = []
     for arch, data in out.items():
         name = f"{artifact}-linux-{arch}.gz"
@@ -247,16 +255,18 @@ def job_status() -> dict:
         return {k: dict(v) for k, v in _jobs.items()}
 
 
-def start_download(key: str) -> str:
+def start_download(key: str, arch: str = "all") -> str:
     if key not in CORES:
         raise KeyError(key)
-    job_id = f"{key}-{int(time.time())}"
+    if arch not in ("all", "amd64", "arm64"):
+        arch = "all"
+    job_id = f"{key}-{arch}-{int(time.time())}"
     with _jobs_lock:
         _jobs[key] = {"id": job_id, "state": "running", "error": "", "saved": [], "started": time.time()}
 
     def run():
         try:
-            res = fetch_core(key)
+            res = fetch_core(key, arch)
             with _jobs_lock:
                 _jobs[key].update(state="done", saved=res["saved"])
         except Exception as exc:  # noqa: BLE001

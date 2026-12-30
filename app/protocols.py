@@ -748,7 +748,7 @@ FORMS = {
                   _f("flow", "Flow", "select:=нет|xtls-rprx-vision=xtls-rprx-vision", ""),
                   _f("sni", "SNI / ServerName", "text", "", "Например www.microsoft.com"),
                   _f("fp", "uTLS Fingerprint", "select:chrome=chrome|firefox=firefox|safari=safari|ios=ios|android=android|edge=edge|random=random|=", "chrome"),
-                  _f("pbk", "REALITY Public Key (pbk)", "text", "", "Обязательно для REALITY"),
+                  _f("pbk", "REALITY Public Key (pbk)", "text", "", "Можно не заполнять: узел сгенерирует ключевую пару сам при установке"),
                   _f("sid", "REALITY Short ID (sid)", "text", ""),
                   _f("spx", "REALITY SpiderX (spx)", "text", "/"),
                   _f("alpn", "ALPN", "text", "", "Например h2,http/1.1"),
@@ -966,7 +966,9 @@ def validate_form(protocol: str, raw: dict) -> dict:
         raise ValueError("число комнат от 1 до 32")
     if protocol == "snolc" and out.get("mem_mb", 256) < 64:
         raise ValueError("лимит памяти не меньше 64 МБ")
-    if protocol in ("vless", "trojan") and out.get("security") == "reality" and not out.get("pbk"):
+    # vless ставится агентом: тот генерирует пару x25519 на сервере и сообщает pbk/sid через facts,
+    # поэтому pbk можно не заполнять; у внешнего trojan ключ обязан быть задан заранее
+    if protocol == "trojan" and out.get("security") == "reality" and not out.get("pbk"):
         raise ValueError("для REALITY обязательно поле «REALITY Public Key (pbk)»")
     if protocol == "vless" and out.get("extra"):
         try:

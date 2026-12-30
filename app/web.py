@@ -585,8 +585,10 @@ def create_app(db_path: str | None = None) -> FastAPI:
         key = str(form.get("core") or "").strip()
         if key not in artifacts_sync.CORES:
             raise core.PanelError("bad_core", "неизвестное ядро")
-        artifacts_sync.start_download(key)
-        request.session["flash_ok"] = f"Загрузка ядра {key} запущена в фоне."
+        arch = str(form.get("arch") or "all").strip()
+        artifacts_sync.start_download(key, arch)
+        request.session["flash_ok"] = (f"Загрузка ядра {key} ({arch}) запущена в фоне." if arch != "all"
+                                       else f"Загрузка ядра {key} запущена в фоне.")
         return RedirectResponse("/admin/artifacts", 303)
 
     @app.post("/admin/artifacts/delete")
@@ -595,10 +597,23 @@ def create_app(db_path: str | None = None) -> FastAPI:
             raise core.PanelError("forbidden", "удалять файлы может только администратор", 403)
         form = await request.form()
         name = str(form.get("name") or "").strip()
-        used = [n["name"] for n in conn.execute("SELECT id, name, protocol, params FROM nodes")
-                if protocols.is_deployed(n["protocol"], n["params"])
-                and (name == (art := protocols.FORMS.get(n["protocol"], {}).get("artifact"))
-                     or name.startswith(art + "-"))]
+        # файл занят, если его архитектура совпадает с архитектурой сервера узла;
+        # архитектуру узла сообщает агент (stats.arch), пока неизвестна - считаем занятым
+        arch = name.rsplit("-linux-", 1)[-1] if "-linux-" in name else ""
+        used = []
+        for n in conn.execute("SELECT name, protocol, params, stats FROM nodes"):
+            if not protocols.is_deployed(n["protocol"], n["params"]):
+                continue
+            art = protocols.FORMS.get(n["protocol"], {}).get("artifact")
+            if not art or not (name == art or name.startswith(art + "-")):
+                continue
+            try:
+                node_arch = str(json.loads(n["stats"] or "{}").get("arch") or "")
+            except (TypeError, ValueError):
+                node_arch = ""
+            if arch and node_arch and arch != node_arch:
+                continue  # узел работает на другой архитектуре
+            used.append(n["name"])
         if used:
             raise core.PanelError("in_use", f"ядро {name} используют инбаунды: {', '.join(used)}. Выключите (остановите) их и повторите.")
         core.delete_artifact(name)
@@ -626,6 +641,16 @@ def create_app(db_path: str | None = None) -> FastAPI:
         core._audit(conn, a_op(a), "upload_artifact", None, None, {"name": file.filename, "size": len(data)})
         request.session["flash_ok"] = f"Файл {file.filename} загружен."
         return RedirectResponse("/admin/artifacts", 303)
+
+    @app.get("/admin/reality-key")
+    async def reality_key(a=Depends(admin)):
+        """Ключевая пара x25519 для REALITY: pbk в клиент, private - на сервер."""
+        from base64 import urlsafe_b64encode
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+        raw = X25519PrivateKey.generate().public_key().public_bytes(
+            serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+        return {"pbk": urlsafe_b64encode(raw).decode().rstrip("="), "sid": secrets.token_hex(8)}
 
     @app.post("/admin/groups/{code}/nodes")
     async def group_nodes(code: str, request: Request, a=Depends(admin)):

@@ -1348,7 +1348,7 @@ def touch(db, nid: int) -> None:
 
 
 SYS_KEYS = ("cpu", "cores", "mem_total", "mem_used", "disk_total", "disk_used", "load1", "uptime", "rx_bps", "tx_bps",
-            "net_rx", "net_tx", "os")
+            "net_rx", "net_tx", "os", "arch")
 
 
 def apply_stats(db, nid: int, b: dict) -> None:
