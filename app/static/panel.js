@@ -221,19 +221,31 @@
   }
   document.querySelectorAll('[data-expiry]').forEach(function (box) {
     var inp = box.querySelector('input[type=date]'), note = box.querySelector('[data-expiry-note]');
+    var fore = box.querySelector('[data-forever]');
     function today() { var t = new Date(); return new Date(t.getFullYear(), t.getMonth(), t.getDate()); }
     function show() {
-      var d = parseYmd(inp.value); if (!d || !note) return;
+      if (!note) return;
+      if (fore && fore.checked) { note.textContent = 'срок не ограничен'; return; }
+      var d = parseYmd(inp.value); if (!d) return;
       var n = Math.round((d - today()) / 864e5);
       note.textContent = n > 0 ? 'осталось ' + n + ' дн.' : n === 0 ? 'заканчивается сегодня' : 'срок истёк ' + (-n) + ' дн. назад';
     }
+    function applyFore() {
+      if (!fore) return;
+      inp.disabled = fore.checked;
+      if (fore.checked) inp.value = '9999-12-31';
+      show();
+    }
     box.addEventListener('click', function (e) {
       var bt = e.target.closest('[data-add]'); if (!bt) return;
+      if (fore) { fore.checked = false; }
       var cur = parseYmd(inp.value), t = today(), base = cur && cur >= t ? cur : t, k = bt.getAttribute('data-add');
       inp.value = ymd(k === 'day' ? new Date(base.getFullYear(), base.getMonth(), base.getDate() + 1) : plusMonths(base, k === 'month' ? 1 : 12));
-      show();
+      applyFore();
     });
-    inp.addEventListener('input', show); show();
+    if (fore) fore.addEventListener('change', applyFore);
+    inp.addEventListener('input', function () { if (fore) { fore.checked = false; } applyFore(); });
+    applyFore(); show();
   });
 })();
 

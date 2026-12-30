@@ -1697,7 +1697,9 @@ def _local(ts):
 
 def fmt_dt(ts, secs=False) -> str:
     d = _local(ts)
-    return d.strftime("%d.%m.%Y %H:%M" + (":%S" if secs else "")) if d else "—"
+    if not d:
+        return "—"
+    return "бессрочно" if d.year >= 9999 else d.strftime("%d.%m.%Y %H:%M" + (":%S" if secs else ""))
 
 
 def fmt_dts(ts) -> str:
@@ -1711,7 +1713,9 @@ def fmt_dm(ts) -> str:
 
 def fmt_d(ts) -> str:
     d = _local(ts)
-    return d.strftime("%d.%m.%Y") if d else "—"
+    if not d:
+        return "—"
+    return "бессрочно" if d.year >= 9999 else d.strftime("%d.%m.%Y")
 
 
 def fmt_num(x) -> str:

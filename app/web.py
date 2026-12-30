@@ -741,7 +741,7 @@ def create_app(db_path: str | None = None) -> FastAPI:
         res = core.create_user(
             conn, a_op(a), telegram_id=extra.parse_telegram_id(f.get("telegram_id", "")), label=str(f.get("label", "")),
             groups=[str(x) for x in f.getlist("group")] or None, days=days,
-            expires_at=extra.expiry_from_date(str(f.get("expires_date", ""))),
+            expires_at=extra.expiry_from_date("9999-12-31" if f.get("expires_forever") else str(f.get("expires_date", ""))),
             traffic_limit_bytes=int(num(f.get("traffic_gb")) * GIB) if f.get("traffic_gb") is not None else None,
             reset_strategy=str(f.get("reset_strategy", "")) or None,
             device_limit=int(num(f.get("device_limit"), 3)) if f.get("device_limit") not in (None, "") else None,
