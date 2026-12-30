@@ -42,10 +42,12 @@ fail() { # fail ЭТАП — показать ошибку и выйти
 
 step() { # step ПРОЦЕНТЫ ПОДПИСЬ КОМАНДА... — вывод в реальном времени
   local p=$1 label=$2; shift 2
+  echo "=== $(date -Is) ШАГ: $label ===" >> /tmp/qpanel-install.log
   tick "$(( p > 2 ? p - 2 : 0 ))" "$label"
   set +e
-  "$@" </dev/null 2>&1 | tee /tmp/qpanel-install.log >&3
+  "$@" </dev/null 2>&1 | tee -a /tmp/qpanel-install.log >&3
   local rc=${PIPESTATUS[0]}
+  echo "=== $(date -Is) ИТОГ: rc=$rc ===" >> /tmp/qpanel-install.log
   set -e
   kill "$TICK_PID" 2>/dev/null; wait "$TICK_PID" 2>/dev/null || true
   if (( rc != 0 )); then fail "$label"; fi
@@ -89,10 +91,14 @@ step 45 "Проверка зависимостей…" bash -c '
 '
 
 step 55 "Загрузка QPanel…" bash -c "
-  # тарифол codeload: один HTTP-запрос, в отличие от git clone не виснет за throttling GitHub
-  rm -rf '$DIR.new' '$DIR'
+  rm -rf '$DIR.new' '$DIR' /tmp/qpanel.tar.gz
   mkdir -p '$DIR.new'
-  timeout 300 curl -fsSL 'https://codeload.github.com/AllIsA1/QPanel/tar.gz/refs/heads/$BRANCH' | tar xz -C '$DIR.new' --strip-components=1
+  # IPv4 принудительно (битый IPv6 = зависание коннекта), таймауты, два зеркала
+  timeout 120 curl -4 -fsSL --connect-timeout 15 --max-time 110 --retry 2 \
+    'https://codeload.github.com/AllIsA1/QPanel/tar.gz/refs/heads/$BRANCH' -o /tmp/qpanel.tar.gz \
+  || timeout 120 curl -4 -fsSL --connect-timeout 15 --max-time 110 --retry 2 \
+    'https://github.com/AllIsA1/QPanel/archive/refs/heads/$BRANCH.tar.gz' -o /tmp/qpanel.tar.gz
+  tar xzf /tmp/qpanel.tar.gz -C '$DIR.new' --strip-components=1
   mv '$DIR.new' '$DIR'
 "
 
