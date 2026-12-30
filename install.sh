@@ -89,10 +89,11 @@ step 45 "Проверка зависимостей…" bash -c '
 '
 
 step 55 "Загрузка QPanel…" bash -c "
-  # shallow: полная история репо ~600 МБ, рабочее дерево ~1 МБ
-  clone() { timeout 600 git clone --quiet --depth 1 --branch '$BRANCH' '$REPO' '$DIR' && git -C '$DIR' remote add upstream 'https://github.com/yanisplugg/yptun.git' 2>/dev/null || true; }
-  if [[ -d '$DIR/.git' ]]; then git -C '$DIR' pull --quiet --ff-only
-  else rm -rf '$DIR'; clone; fi
+  # тарифол codeload: один HTTP-запрос, в отличие от git clone не виснет за throttling GitHub
+  rm -rf '$DIR.new' '$DIR'
+  mkdir -p '$DIR.new'
+  timeout 300 curl -fsSL 'https://codeload.github.com/AllIsA1/QPanel/tar.gz/refs/heads/$BRANCH' | tar xz -C '$DIR.new' --strip-components=1
+  mv '$DIR.new' '$DIR'
 "
 
 step 80 "Установка Python-пакетов…" bash -c "
@@ -189,4 +190,4 @@ echo "QPanel запущен: $URL/admin/"
 echo "Логин: $ADMIN_USER"
 echo "Пароль: $ADMIN_PASS"
 echo "Обновление: кнопка «Обновить» на странице «Обзор»"
-echo "Синхронизация с YPtun: cd /opt/qpanel && git fetch upstream && git merge upstream/main"
+echo "Синхронизация с YPtun: cd /opt/qpanel && curl -fsSL https://codeload.github.com/yanisplugg/yptun/tar.gz/refs/heads/main | tar xz --strip-components=1"
