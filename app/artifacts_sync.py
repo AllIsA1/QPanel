@@ -262,16 +262,17 @@ def start_download(key: str, arch: str = "all") -> str:
         arch = "all"
     job_id = f"{key}-{arch}-{int(time.time())}"
     with _jobs_lock:
-        _jobs[key] = {"id": job_id, "state": "running", "error": "", "saved": [], "started": time.time()}
+        # отдельная запись на архитектуру, иначе параллельные загрузки затрут друг друга в UI
+        _jobs[f"{key}:{arch}"] = {"id": job_id, "state": "running", "error": "", "saved": [], "started": time.time()}
 
     def run():
         try:
             res = fetch_core(key, arch)
             with _jobs_lock:
-                _jobs[key].update(state="done", saved=res["saved"])
+                _jobs[f"{key}:{arch}"].update(state="done", saved=res["saved"])
         except Exception as exc:  # noqa: BLE001
             with _jobs_lock:
-                _jobs[key].update(state="error", error=str(exc)[:300])
+                _jobs[f"{key}:{arch}"].update(state="error", error=str(exc)[:300])
 
     threading.Thread(target=run, daemon=True).start()
     return job_id

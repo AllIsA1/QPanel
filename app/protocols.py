@@ -39,6 +39,18 @@ def _b64u(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).decode().rstrip("=")
 
 
+def _x25519_pub(priv: str) -> str:
+    """Публичный x25519-ключ (base64url без выравнивания) из raw-приватного."""
+    if not priv:
+        return ""
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+    raw = base64.urlsafe_b64decode(priv + "=" * (-len(priv) % 4))
+    pub = X25519PrivateKey.from_private_bytes(raw).public_key().public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    return _b64u(pub)
+
+
 def _need(p: dict, *keys: str) -> None:
     missing = [k for k in keys if p.get(k) in (None, "", [])]
     if missing:
@@ -456,8 +468,14 @@ def vless(node: dict, p: dict, ctx: Ctx) -> str:
     if p.get("alpn"):
         q.append(("alpn", str(p["alpn"]).strip()))
     if security == "reality":
-        _need(p, "pbk")
-        q.append(("pbk", str(p["pbk"]).strip()))
+        # pbk мог не заполнять: если есть приватный ключ от панели - вычисляем публичный сами,
+        # иначе ссылка без pbk молча рвётся у клиента
+        pbk = str(p.get("pbk") or "").strip()
+        if not pbk and p.get("priv"):
+            pbk = _x25519_pub(str(p["priv"]).strip())
+        if not pbk:
+            raise ValueError("не задан публичный ключ REALITY (pbk): нажмите «Сгенерировать» в форме узла")
+        q.append(("pbk", pbk))
         if p.get("sid"):
             q.append(("sid", str(p["sid"]).strip()))
         if p.get("spx"):
@@ -777,6 +795,7 @@ FORMS = {
                   _f("sni", "SNI / ServerName", "text", "", "Например www.microsoft.com"),
                   _f("fp", "uTLS Fingerprint", "select:chrome=chrome|firefox=firefox|safari=safari|ios=ios|android=android|edge=edge|random=random|=", "chrome"),
                   _f("pbk", "REALITY Public Key (pbk)", "text", "", "Можно не заполнять: узел сгенерирует ключевую пару сам при установке"),
+                  _f("priv", "Приватный ключ REALITY", "hidden", "", ""),
                   _f("sid", "REALITY Short ID (sid)", "text", ""),
                   _f("spx", "REALITY SpiderX (spx)", "text", "/"),
                   _f("encryption", "Encryption", "text", "none", "По умолчанию none; можно указать VLESS encryption-строку"),

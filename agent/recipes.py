@@ -1568,6 +1568,12 @@ class Xray(Base):
 
     def _reality(self, a, node, p):
         path = f"{p.secrets}/reality.json"
+        par = node.get("params") or {}
+        if par.get("priv") and par.get("pbk"):
+            # ключевая пара сгенерирована панелью: используем её, чтобы pbk в клиенте совпал с сервером
+            data = {"private": par["priv"], "public": par["pbk"], "sid": str(par.get("sid") or uuid.uuid4().hex[:16])}
+            a.write(path, json.dumps(data), 0o600)
+            return data
         if a.exists(path):
             return json.loads(a.read(path))
         rc, out = a.sh([f"{p.bin}/{self.exe}", "x25519"], check=False)

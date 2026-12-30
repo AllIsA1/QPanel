@@ -16,11 +16,12 @@
 <td class="mono">{% if f %}{{ (f.size / 1048576) | round(1) }} МБ{% else %}—{% endif %}</td>
 <td>{{ c.net | upper }}</td>
 <td>
-{% if jobs.get(proto, {}).get('state') == 'running' %}<span class="badge warn">загрузка…</span>
+{% set job = jobs.get(proto ~ ':' ~ arch) or jobs.get(proto) or {} %}
+{% if job.get('state') == 'running' %}<span class="badge warn">загрузка…</span>
 {% elif f %}<form method="post" action="/admin/artifacts/delete" style="margin:0"><input type="hidden" name="name" value="{{ fname }}"><button class="ghost sm">{{ icon('trash', 14) }}Удалить</button></form>
 {% else %}<form method="post" action="/admin/artifacts/download" style="margin:0"><input type="hidden" name="core" value="{{ proto }}"><input type="hidden" name="arch" value="{{ arch }}"><button class="sm">{{ icon('download', 14) }}Скачать</button></form>
 {% endif %}
-{% if jobs.get(proto, {}).get('state') == 'error' %}<div class="dim" style="font-size:12px">{{ jobs[proto].error }}</div>{% endif %}
+{% if job.get('state') == 'error' %}<div class="dim" style="font-size:12px">{{ job.error }}</div>{% endif %}
 </td>
 </tr>
 {% endfor %}

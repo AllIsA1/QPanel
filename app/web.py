@@ -646,19 +646,27 @@ def create_app(db_path: str | None = None) -> FastAPI:
         form = await request.form()
         name = str(form.get("name") or "").strip()
         # файл занят, если его архитектура совпадает с архитектурой сервера узла;
-        # архитектуру узла сообщает агент (stats.arch), пока неизвестна - считаем занятым
+        # архитектуру сообщает агент (stats.arch), иначе - архитектура сервера из реестра;
+        # если ничего неизвестно - считаем занятым
         arch = name.rsplit("-linux-", 1)[-1] if "-linux-" in name else ""
         used = []
-        for n in conn.execute("SELECT name, protocol, params, stats FROM nodes"):
+        for n in conn.execute("SELECT n.name, n.protocol, n.params, n.stats, s.stats AS server_stats "
+                              "FROM nodes n LEFT JOIN servers s ON s.id=n.server_id"):
             if not protocols.is_deployed(n["protocol"], n["params"]):
                 continue
             art = protocols.FORMS.get(n["protocol"], {}).get("artifact")
             if not art or not (name == art or name.startswith(art + "-")):
                 continue
+            node_arch = ""
             try:
                 node_arch = str(json.loads(n["stats"] or "{}").get("arch") or "")
             except (TypeError, ValueError):
-                node_arch = ""
+                pass
+            if not node_arch and n["server_stats"]:
+                try:
+                    node_arch = str(json.loads(n["server_stats"]).get("arch") or "")
+                except (TypeError, ValueError):
+                    pass
             if arch and node_arch and arch != node_arch:
                 continue  # узел работает на другой архитектуре
             used.append(n["name"])
@@ -696,9 +704,14 @@ def create_app(db_path: str | None = None) -> FastAPI:
         from base64 import urlsafe_b64encode
         from cryptography.hazmat.primitives import serialization
         from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
-        raw = X25519PrivateKey.generate().public_key().public_bytes(
+        kp = X25519PrivateKey.generate()
+        raw = kp.public_key().public_bytes(
             serialization.Encoding.Raw, serialization.PublicFormat.Raw)
-        return {"pbk": urlsafe_b64encode(raw).decode().rstrip("="), "sid": secrets.token_hex(8)}
+        priv = kp.private_bytes(
+            serialization.Encoding.Raw, serialization.PrivateFormat.Raw, serialization.NoEncryption())
+        return {"pbk": urlsafe_b64encode(raw).decode().rstrip("="),
+                "priv": urlsafe_b64encode(priv).decode().rstrip("="),
+                "sid": secrets.token_hex(8)}
 
     @app.post("/admin/groups/{code}/nodes")
     async def group_nodes(code: str, request: Request, a=Depends(admin)):
