@@ -1,17 +1,25 @@
 #!/usr/bin/env bash
 # QPanel — установка одной командой, без Docker и без клиента YPtun.
 #
-#   curl -fsSL --retry 3 -o /tmp/qpanel-install.sh https://raw.githubusercontent.com/AllIsA1/QPanel/main/install.sh && sudo bash /tmp/qpanel-install.sh
+#   curl -fsSL https://raw.githubusercontent.com/AllIsA1/QPanel/main/install.sh | sudo bash
 #
-# Важно: качайте файл целиком, не через curl|bash — при обрыве связи bash
-# выполнит частичный скрипт и молча завершится.
 # Скрипт сам спросит адрес панели, порт, логин и пароль — Enter принимает дефолты.
+# Вывод установки (pip и пр.) — в /tmp/qpanel-install.log, на экране только прогресс.
 set -euo pipefail
-trap 'echo "=== $(date -Is) ПРЕРВАНО/ВЫХОД rc=$? строка=$LINENO ===" >> /tmp/qpanel-install.log' EXIT
+LOG=/tmp/qpanel-install.log
+trap "echo \"=== $(date -Is) ПРЕРВАНО/ВЫХОД rc=$? строка=$LINENO ===\" >> $LOG" EXIT
+
+# Запуск через curl|bash: bash получает частичный поток и при обрыве молча
+# выходит. Перекачиваем себя целиком и выполняем уже с диска.
+if [[ ! -f "${BASH_SOURCE[0]}" ]]; then
+  curl -fsSL --retry 3 -o /tmp/qpanel-install.sh \
+    'https://raw.githubusercontent.com/AllIsA1/QPanel/main/install.sh'
+  exec bash /tmp/qpanel-install.sh
+fi
 
 BRANCH="main"; DIR="/opt/qpanel"
 REPO="https://github.com/AllIsA1/QPanel.git"
-echo "=== $(date -Is) Старт установки ===" >> /tmp/qpanel-install.log
+echo "=== $(date -Is) Старт установки ===" >> "$LOG"
 
 # ---------- прогресс-бар ----------
 exec 3>&1
@@ -40,20 +48,21 @@ tick() { # tick ДОСТИЖЕНИЕ ПОДПИСЬ — фоновое плав�
 
 fail() { # fail ЭТАП — показать ошибку и выйти
   echo; echo "ОШИБКА на этапе: $1" >&3
-  [[ -s /tmp/qpanel-install.log ]] && tail -25 /tmp/qpanel-install.log >&3
+  echo "Подробности: $LOG" >&3
+  [[ -s $LOG ]] && tail -25 "$LOG" >&3
   exit 1
 }
 
-step() { # step ПРОЦЕНТЫ ПОДПИСЬ КОМАНДА... — вывод в реальном времени
+step() { # step ПРОЦЕНТЫ ПОДПИСЬ КОМАНДА... — вывод команд только в лог
   local p=$1 label=$2; shift 2
-  echo "=== $(date -Is) ШАГ: $label ===" >> /tmp/qpanel-install.log
+  echo "=== $(date -Is) ШАГ: $label ===" >> "$LOG"
   tick "$(( p > 2 ? p - 2 : 0 ))" "$label"
   set +e
-  "$@" </dev/null 2>&1 | tee -a /tmp/qpanel-install.log >&3
-  local rc=${PIPESTATUS[0]}
-  echo "=== $(date -Is) ИТОГ: rc=$rc ===" >> /tmp/qpanel-install.log
+  "$@" >>"$LOG" 2>&1
+  local rc=$?
+  echo "=== $(date -Is) ИТОГ: rc=$rc ===" >> "$LOG"
   set -e
-  kill "$TICK_PID" 2>/dev/null; wait "$TICK_PID" 2>/dev/null || true
+  wait "$TICK_PID" 2>/dev/null || true
   if (( rc != 0 )); then fail "$label"; fi
   PREV=$p; draw "$p" "$label"
 }
@@ -129,7 +138,7 @@ step 90 "Настройка…" bash -c "
   cd '$DIR' && PANEL_ADMIN_PASSWORD='$ADMIN_PASS' '$DIR/venv/bin/python' -m app.cli create-admin '$ADMIN_USER' 2>&1 || true
 "
 
-step 96 "Запуск сервиса…" bash -c "
+step 96 "Запуск сервиса…" bash <<QEOF
 cat > /etc/systemd/system/qpanel.service <<EOS
 [Unit]
 Description=QPanel
@@ -152,32 +161,32 @@ set -u
 API="https://api.github.com/repos/AllIsA1/QPanel/releases/latest"
 CODE=/opt/qpanel
 MARKER=/srv/qpanel/update.request
-ver() { sed 's/^v//' <<<"$1"; }
+ver() { sed 's/^v//' <<<"\$1"; }
 newer() { # newer A B — A новее B?
-  [[ "$1" == "$2" ]] && return 1
-  [[ "$(printf '%s\n%s\n' "$(ver "$1")" "$(ver "$2")" | sort -V | tail -1)" == "$(ver "$1")" ]]
+  [[ "\$1" == "\$2" ]] && return 1
+  [[ "\$(printf '%s\n%s\n' "\$(ver "\$1")" "\$(ver "\$2")" | sort -V | tail -1)" == "\$(ver "\$1")" ]]
 }
 while sleep 5; do
-  [[ -f $MARKER ]] || continue
-  rm -f $MARKER
+  [[ -f \$MARKER ]] || continue
+  rm -f \$MARKER
   {
-    echo "== $(date -Is) обновление запросено =="
-    tag=$(curl -fsSL --retry 2 "$API" | grep -o '"tag_name": *"[^"]*"' | head -1 | cut -d'"' -f4)
-    [[ -z "$tag" ]] && tag=$(curl -fsSL "https://github.com/AllIsA1/QPanel/releases.atom" | grep -o 'Repository/[0-9]*/[^<]*' | head -1 | sed 's|Repository/[0-9]*/||')
-    cur=$(cat $CODE/VERSION 2>/dev/null || echo 0.0.0)
-    echo "установлено: $cur, последний релиз: ${tag:-?}"
-    if [[ -z "$tag" ]]; then echo "GitHub недоступен — пропуск"; exit 0; fi
-    if ! newer "$tag" "$cur"; then echo "нет новой версии — пропуск"; exit 0; fi
-    tmp=$(mktemp -d)
-    if ! curl -fsSL "https://github.com/AllIsA1/QPanel/archive/refs/tags/$tag.tar.gz" | tar xz -C "$tmp"; then
-      echo "ошибка скачивания $tag"; rm -rf "$tmp"; exit 1
+    echo "== \$(date -Is) обновление запрошено =="
+    tag=\$(curl -fsSL --retry 2 "\$API" | grep -o '"tag_name": *"[^"]*"' | head -1 | cut -d'"' -f4)
+    [[ -z "\$tag" ]] && tag=\$(curl -fsSL "https://github.com/AllIsA1/QPanel/releases.atom" | grep -o 'Repository/[0-9]*/[^<]*' | head -1 | sed 's|Repository/[0-9]*/||')
+    cur=\$(cat \$CODE/VERSION 2>/dev/null || echo 0.0.0)
+    echo "установлено: \$cur, последний релиз: \${tag:-?}"
+    if [[ -z "\$tag" ]]; then echo "GitHub недоступен — пропуск"; exit 0; fi
+    if ! newer "\$tag" "\$cur"; then echo "нет новой версии — пропуск"; exit 0; fi
+    tmp=\$(mktemp -d)
+    if ! curl -fsSL "https://github.com/AllIsA1/QPanel/archive/refs/tags/\$tag.tar.gz" | tar xz -C "\$tmp"; then
+      echo "ошибка скачивания \$tag"; rm -rf "\$tmp"; exit 1
     fi
-    src="$tmp/QPanel-$(ver "$tag")"
-    cp -a "$src"/. "$CODE"/
-    rm -rf "$tmp"
-    cd "$CODE" && venv/bin/pip install --quiet -r requirements.txt
+    src="\$tmp/QPanel-\$(ver "\$tag")"
+    cp -a "\$src"/. "\$CODE"/
+    rm -rf "\$tmp"
+    cd "\$CODE" && venv/bin/pip install --quiet -r requirements.txt
     systemctl restart qpanel.service
-    echo "== установлено $tag, панель перезапущена =="
+    echo "== установлено \$tag, панель перезапущена =="
   } >>/var/log/qpanel-update.log 2>&1
 done
 UPD
@@ -200,7 +209,7 @@ systemctl start --no-block qpanel-updater.service
 systemctl start --no-block qpanel.service
 sleep 2
 systemctl is-active --quiet qpanel.service && echo "qpanel.service активен" || systemctl status qpanel.service --no-pager -l | tail -15
-"
+QEOF
 
 draw 100 "Готово"
 echo
