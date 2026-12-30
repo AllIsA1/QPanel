@@ -136,106 +136,58 @@ def udp_redirect(a, node, on=True):
         a.sh(["iptables", "-t", "nat", "-D", "PREROUTING"] + rule, check=False)
 
 
-# ---------------------------------------------------------------- SNOLC
-_SNOLC_ENGINE = """wire_version = 1
-
-[paths]
-packages = "builtin"
-state = "{state}"
-
-[engine]
-max_sessions = 8
-max_flows = 1024
-max_pending_sessions = 8
-max_pending_opens = 64
-max_managed_bytes = 536870912
-max_commands = 64
-max_events = 256
-max_io_chunk = 16384
-max_ingress_packets_per_tick = 32
-connect_timeout_ms = 15000
-handshake_timeout_ms = 15000
-shutdown_timeout_ms = 5000
-
-[stack]
-ipv4 = true
-ipv6 = true
-mtu = 1280
-tcp_socket_rx_bytes = 65536
-tcp_socket_tx_bytes = 65536
-udp_socket_rx_bytes = 131072
-udp_socket_tx_bytes = 131072
-udp_metadata_slots = 8
-packet_queue_bytes = 262144
-max_udp_payload_bytes = 65507
-reassembly_slots = 4
-reassembly_timeout_ms = 15000
-
-[yamux]
-max_streams_per_session = 129
-receive_window_bytes = 33816576
-split_send_size = 16384
-read_after_close = true
-
-[logging]
-mode = "file"
-source = "toml"
-levels = ["warning", "error"]
-file = "{state}/snolc.log"
-limit = "8mb"
-queue_bytes = 65536
-max_record_bytes = 2048
-flush_interval_ms = 1000
-on_io_error = "event"
-
-[control]
-mode = "off"
-
-[[tunnels]]
-name = "main"
-role = "server"
-adapters = ["modules/direct.toml"]
-protection = "modules/noise.toml"
-carrier = "modules/tcp.toml"
-policy = "modules/policy.toml"
+# ---------------------------------------------------------------- Crossloom (бывш. SNOLC)
+# Crossloom — модульный прокси (crossloom/crossloom): сервер слушает SSH-транспорт,
+# клиенты ходят по crossloom-протоколу поверх SSH. Конфиг - YAML одного документа:
+# users / inbounds / outbounds / routes.
+_CROSSLOOM_SERVER = """users:
+  - name: qp
+    key: "{key}"
+inbounds:
+  - tag: in
+    type: crossloom
+    settings:
+      transport:
+        type: ssh
+        settings:
+          listen: "0.0.0.0:{port}"
+          host_keys: ["{etc}/hostkey"]
+          user: qp
+          authorized_keys: "{etc}/authorized_keys"
+  - tag: loop
+    type: crossloom
+    settings:
+      transport:
+        type: ssh
+        settings:
+          listen: "127.0.0.1:{loop}"
+          host_keys: ["{etc}/hostkey"]
+          user: qp
+          authorized_keys: "{etc}/authorized_keys"
+outbounds:
+  - {{tag: direct, type: direct}}
+routes:
+  - {{user: [qp], outbound: direct}}
 """
 
-
-def _snolc_module(instance, pkg, options, role="server"):
-    return ('wire_version = 1\ninstance = "%s"\npackage = "owenewans/%s@0.0.4"\nrole = "%s"\n\n[options]\n%s\n'
-            % (instance, pkg, role, options.strip()))
-
-
-# клиент каскада: тот же движок в роли client, SOCKS5 только на loopback; к нему ходит адаптер direct входа (upstream)
-_SNOLC_CLIENT_ENGINE = (_SNOLC_ENGINE.replace('role = "server"', 'role = "client"')
-                        .replace("modules/direct.toml", "modules/socks5.toml"))
-
-_SNOLC_CLIENT_UNIT = """[Unit]
-Description=SNOLC cascade client (node {node})
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-User={user}
-ExecStart={exe} run {cfg}
-Restart=always
-RestartSec=3
-LimitNOFILE=65536
-NoNewPrivileges=true
-ProtectSystem=strict
-ProtectHome=true
-PrivateTmp=true
-PrivateDevices=true
-ReadWritePaths={state}
-MemoryMax=200M
-
-[Install]
-WantedBy=multi-user.target
+# каскад: вместо direct весь трафик входа уходит на выход по его SSH-ключу
+_CROSSLOOM_EXIT = """  - tag: exit
+    type: crossloom
+    settings:
+      transport:
+        type: ssh
+        settings:
+          address: "{ip}:{port}"
+          user: qp
+          key_file: "{etc}/clientkey"
+          host_key: "{hostkey}"
+          target: "127.0.0.1:{loop}"
+      key: "{key}"
 """
 
 
 class Snolc(Base):
-    key, artifact, net, exe = "snolc", "snolc-server", "tcp", "snolc"
+    key, artifact, net, exe = "snolc", "crossloom-server", "tcp", "crossloom"
 
     def socks_port(self, node):
         return 22000 + int(node["id"]) % 20000
@@ -243,184 +195,64 @@ class Snolc(Base):
     def client_unit(self, node):
         return f"qpsnc{int(node['id'])}"
 
-    def files(self, node, p):
-        port = int(node["port"])
-        slots = max(1, min(64, int(node["params"].get("server_slots") or 16)))
-        engine = _SNOLC_ENGINE.format(state=p.state)
-        budget = max(64, min(1536, int(node["params"].get("mem_mb") or 256) * 3 // 4)) * 1024 * 1024
-        window = int(re.search(r"(?m)^receive_window_bytes = (\d+)$", engine).group(1))
-        slots = min(slots, max(1, budget // window))
-        engine = engine.replace("max_sessions = 8", f"max_sessions = {slots}")
-        engine = engine.replace("max_pending_sessions = 8", f"max_pending_sessions = {slots}")
-        engine = engine.replace("max_flows = 1024", f"max_flows = {max(1024, slots * 128)}")
-        engine = engine.replace("max_managed_bytes = 536870912", f"max_managed_bytes = {budget}")
-        engine = engine.replace("handshake_timeout_ms = 15000", "handshake_timeout_ms = 5000")
-        head, tunnel = engine.rsplit("[[tunnels]]", 1)
-        engine = head + "".join("[[tunnels]]" + tunnel.replace('name = "main"', f'name = "main-{i + 1}"') for i in range(slots))
-        # вход каскада: весь исходящий трафик идёт через локальный клиент к выходу; пока клиента нет, потоки не открываются (напрямую не выходит)
-        up = '\nupstream = "127.0.0.1:%d"' % self.socks_port(node) if str(node["params"].get("exit_node", "")).strip() else ""
-        return {
-            "snolc.toml": engine,
-            "modules/direct.toml": _snolc_module("direct-main", "adapter-direct",
-                'dns_mode = "system"\nmax_pending_opens = 64\nmax_resolved_addresses = 16\n'
-                'resolve_timeout_ms = 15000\nconnect_timeout_ms = 15000' + up),
-            "modules/noise.toml": _snolc_module("noise-main", "protection-noise",
-                'mode = "server"\nprivate_key_file = "%s/priv.hex"' % p.etc),
-            "modules/tcp.toml": _snolc_module("tcp-main", "carrier-tcp",
-                'mode = "listen"\nendpoint_ip = "0.0.0.0:%d"\nmax_connections = %d\nnodelay = true' % (port, slots * 2)),
-            "modules/policy.toml": _snolc_module("policy-main", "policy-dummy", "pump_buffer_bytes = 16384"),
-        }
+    def loop_port(self, node):
+        return 24000 + int(node["id"]) % 8000
 
-    def exec_start(self, a, node, p):
-        return f"{p.bin}/{self.exe} run {p.etc}/snolc.toml"
+    def files(self, node, p):
+        # ключи и конфиг пишет prepare: им нужен бинарник и каталог узла
+        return {}
 
     def prepare(self, a, node, p):
         """Ключи создаются один раз и сохраняются: выданные ссылки продолжают работать после переустановки."""
-        if not a.exists(f"{p.etc}/priv.hex"):
-            a.sh([f"{p.bin}/{self.exe}", "keygen", f"{p.etc}/priv.hex", f"{p.etc}/pub.hex"])
-        a.sh(["chmod", "600", f"{p.etc}/priv.hex"])
+        etc = f"{p.state}/etc"
+        if not a.exists(etc + "/crossloom.key"):
+            a.mkdir(etc, 0o755)
+            out = a.sh([f"{p.bin}/{self.exe}", "keygen"], check=False)[1].strip().splitlines()
+            a.write(etc + "/crossloom.key", (out[-1] if out else "") + "\n", 0o600)
+            a.sh(["ssh-keygen", "-t", "ed25519", "-N", "", "-q", "-f", etc + "/hostkey"], check=False)
+            a.sh(["ssh-keygen", "-t", "ed25519", "-N", "", "-q", "-f", etc + "/clientkey"], check=False)
+        key = a.read(etc + "/crossloom.key").strip()
+        hostkey = a.read(etc + "/hostkey.pub").strip()
+        clientkey = a.read(etc + "/clientkey")
+        a.write(etc + "/authorized_keys", clientkey.splitlines()[0] + "\n", 0o600)
+        cfg = _CROSSLOOM_SERVER.format(key=key, port=int(node["port"]), etc=etc, loop=self.loop_port(node))
+        ex = node.get("cascade") or {}
+        if ex.get("host") and ex.get("public_key"):
+            # вход в каскад: клиентский ключ выхода и его SSH host key
+            a.write(etc + "/clientkey", (ex.get("client_key") or clientkey).strip() + "\n", 0o600)
+            cfg = cfg.replace("  - {tag: direct, type: direct}\n",
+                              _CROSSLOOM_EXIT.format(ip=ex["host"], port=int(ex.get("port") or node["port"]),
+                                                     etc=etc, hostkey=ex.get("host_key", ""),
+                                                     loop=int(ex.get("loop_port") or self.loop_port(node)),
+                                                     key=ex["public_key"]) + "\n")
+            cfg = cfg.replace("outbound: direct}", "outbound: exit}")
+        a.write(etc + "/crossloom.yaml", cfg, 0o600)
+
+    def exec_start(self, a, node, p):
+        return f"{p.bin}/{self.exe} run {p.etc}/crossloom.yaml"
 
     def validate(self, a, node, p):
-        a.sh([f"{p.bin}/{self.exe}", "validate", f"{p.etc}/snolc.toml"])
+        a.sh([f"{p.bin}/{self.exe}", "check", f"{p.etc}/crossloom.yaml"])
 
     def facts(self, a, node, p):
-        out = {"public_key": a.read(f"{p.etc}/pub.hex").strip()}
+        etc = f"{p.state}/etc"
+        out = {"public_key": a.read(etc + "/crossloom.key").strip(),
+               "host_key": a.read(etc + "/hostkey.pub").strip(),
+               "client_key": a.read(etc + "/clientkey").strip()}
         if node.get("cascade"):
             out.update(self._cascade_facts(a, node))
         return out
 
-    # ----- каскад
-    def sync_users(self, a, node, p, allowed, last):
-        """У SNOLC один общий ключ, личных логинов и счётчиков нет; здесь только держим клиент каскада в актуальном виде."""
+    def _cascade_facts(self, a, node):
+        """Каскад прописан в конфиге входа; жив ли выход - проверяем TCP до его SSH-порта."""
+        c = node.get("cascade") or {}
+        up = "0"
         try:
-            self._cascade(a, node, p)
-        except Exception as exc:  # noqa: BLE001 - каскад не должен ронять агент
-            a.log("warn", f"каскад не применён: {exc}")
-        return []
-
-    def _put(self, a, path, text, mode=0o644):
-        if a.exists(path) and a.read(path) == text:
-            return False
-        a.write(path, text, mode)
-        return True
-
-    def _transport_bridge(self, a, node, c):
-        unit = f"qpttc{int(node['id'])}-transport"
-        unit_file = f"/etc/systemd/system/{unit}.service"
-        port = int(c.get("transport_bridge_port") or 0)
-        source = str(c.get("transport_source") or "").strip()
-        interface = str(c.get("transport_interface") or "").strip()
-        if not port or not (source or interface):
-            if a.exists(unit_file):
-                a.sh(["systemctl", "disable", "--now", unit], check=False)
-                os.remove(a._l(unit_file))
-                a.sh(["systemctl", "daemon-reload"], check=False)
-            return ""
-        if not re.fullmatch(r"[1-9][0-9]{2,4}", str(port)) or (source and not re.fullmatch(r"[0-9a-fA-F:.]+", source)):
-            raise ValueError("invalid TrustTunnel transport bridge")
-        if interface and not re.fullmatch(r"[a-zA-Z0-9_.:-]+", interface):
-            raise ValueError("invalid TrustTunnel transport interface")
-        if a.sh(["sh", "-c", "command -v socat"], check=False)[0] != 0:
-            a.sh(["apt-get", "update"], check=False)
-            a.sh(["apt-get", "install", "-y", "socat"], check=False)
-        if a.sh(["sh", "-c", "command -v socat"], check=False)[0] != 0:
-            raise ValueError("socat is required for TrustTunnel transport bridge")
-        target_ip = socket.getaddrinfo(c["host"], int(c["port"]), socket.AF_INET, socket.SOCK_STREAM)[0][4][0]
-        target = f"{target_ip}:{int(c['port'])}"
-        route = f"ExecStartPre=/sbin/ip route replace {target_ip}/32 dev {interface}\n" if interface else ""
-        source_bind = f",bind={source}" if source else ""
-        text = f"""[Unit]
-Description=TrustTunnel transport bridge (node {int(node['id'])})
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-{route}ExecStart=/usr/bin/socat TCP-LISTEN:{port},bind=127.0.0.1,reuseaddr,fork TCP:{target}{source_bind}
-Restart=always
-RestartSec=2
-
-[Install]
-WantedBy=multi-user.target
-"""
-        changed = self._put(a, unit_file, text, 0o644)
-        if changed:
-            a.sh(["systemctl", "daemon-reload"], check=False)
-        active = a.sh(["systemctl", "is-active", unit], check=False)[1].strip() == "active"
-        if changed or not active:
-            a.sh(["systemctl", "enable", "--now", unit], check=False)
-        return f"127.0.0.1:{port}"
-
-    def _cascade(self, a, node, p):
-        c, unit = node.get("cascade"), self.client_unit(node)
-        unit_file, cdir = f"/etc/systemd/system/{unit}.service", f"{p.etc}/cascade"
-        if not c:  # каскад выключен или удалён: клиент снимается
-            if a.exists(unit_file):
-                a.sh(["systemctl", "disable", "--now", unit], check=False)
-                os.remove(a._l(unit_file))
-                a.sh(["systemctl", "daemon-reload"], check=False)
-                a.sh(["systemctl", "reset-failed", unit], check=False)
-            return
-        # carrier-tcp принимает только IP, поэтому имя выхода разрешается здесь; смена адреса перепишет файл и перезапустит клиент
-        ip = socket.getaddrinfo(c["host"], int(c["port"]), socket.AF_INET, socket.SOCK_STREAM)[0][4][0]
-        user, state = a.node_user(node), f"{p.state}/cascade"
-        a.mkdir(f"{cdir}/modules", 0o755)
-        a.mkdir(state, 0o755)
-        changed = False
-        files = {
-            "snolc.toml": _SNOLC_CLIENT_ENGINE.format(state=state),
-            "exit.pub": c["public_key"].strip() + "\n",
-            "modules/socks5.toml": _snolc_module("socks5-main", "adapter-socks5",
-                'listen = "127.0.0.1:%d"\nmax_connections = 256\nmax_udp_associations = 64\nmax_request_bytes = 1024\nreject_fragments = true' % self.socks_port(node), "client"),
-            "modules/noise.toml": _snolc_module("noise-main", "protection-noise",
-                'mode = "client"\nserver_public_key_file = "%s/exit.pub"' % cdir, "client"),
-            "modules/tcp.toml": _snolc_module("tcp-main", "carrier-tcp",
-                'mode = "connect"\nendpoint_ip = "%s:%d"\nmax_connections = 2\nnodelay = true' % (ip, int(c["port"])), "client"),
-            "modules/policy.toml": _snolc_module("policy-main", "policy-dummy", "pump_buffer_bytes = 16384", "client"),
-        }
-        for rel, text in files.items():
-            changed |= self._put(a, f"{cdir}/{rel}", text)
-        a.sh(["chown", "-R", f"{user}:{user}", state], check=False)
-        a.sh(["chown", "-R", f"root:{user}", cdir], check=False)
-        unit_changed = self._put(a, unit_file, _SNOLC_CLIENT_UNIT.format(node=int(node["id"]), user=user, exe=f"{p.bin}/{self.exe}",
-                                                                          cfg=f"{cdir}/snolc.toml", state=state))
-        if unit_changed:
-            a.sh(["systemctl", "daemon-reload"], check=False)
-        active = a.sh(["systemctl", "is-active", unit], check=False)[1].strip() == "active"
-        if unit_changed or not active:
-            a.sh(["systemctl", "enable", "--now", unit], check=False)
-        elif changed:
-            a.sh(["systemctl", "restart", unit], check=False)
-
-    def _probe(self, a, node):
-        """Сквозная проверка: через клиент каскада открывается TCP до 1.1.1.1:443 (значит туннель, выход и его сеть живы). Не чаще раза в минуту."""
-        cache = a.__dict__.setdefault("_snolc_probe", {})
-        now = time.time()
-        if now - cache.get(node["id"], (0, "0"))[0] < 60:
-            return cache[node["id"]][1]
-        ok = "0"
-        try:
-            with socket.create_connection(("127.0.0.1", self.socks_port(node)), timeout=3) as s:
-                s.settimeout(8)
-                s.sendall(b"\x05\x01\x00")
-                if s.recv(2) == b"\x05\x00":
-                    s.sendall(b"\x05\x01\x00\x01\x01\x01\x01\x01\x01\xbb")
-                    ok = "1" if s.recv(10)[1:2] == b"\x00" else "0"
+            with socket.create_connection((c["host"], int(c["port"])), timeout=3):
+                up = "1"
         except OSError:
             pass
-        cache[node["id"]] = (now, ok)
-        return ok
-
-    def _cascade_facts(self, a, node):
-        unit = self.client_unit(node)
-        active = a.sh(["systemctl", "is-active", unit], check=False)[1].strip() == "active"
-        c = node["cascade"]
-        return {"casc_active": "1" if active else "0", "casc_exit": f"{c['host']}:{c['port']}", "casc_up": self._probe(a, node) if active else "0"}
-
-    def pre_uninstall(self, a, node, p):
-        try:
-            self._cascade(a, {**node, "cascade": None}, p)
-        except Exception:  # noqa: BLE001 - снятие узла не должно упираться в разбор настроек
-            pass
+        return {"casc_active": "1" if c else "0", "casc_exit": f"{c.get('host', '')}:{c.get('port', '')}", "casc_up": up}
 
 
 # ---------------------------------------------------------------- MasterDNS

@@ -565,9 +565,46 @@ def create_app(db_path: str | None = None) -> FastAPI:
         nodes = [dict(r) for r in conn.execute(
             "SELECT n.id, n.name, n.protocol, n.params, n.install, n.service, n.desired, n.enabled, COALESCE(s.name, n.host) AS server_name "
             "FROM nodes n LEFT JOIN servers s ON s.id=n.server_id ORDER BY n.protocol, n.id") if protocols.is_deployed(r["protocol"], r["params"])]
-        return page(request, "artifacts.html", a=a, role=a["role"], items=core.list_artifacts(), nodes=nodes,
+        in_use = {}
+        for n in nodes:
+            art = protocols.FORMS.get(n["protocol"], {}).get("artifact")
+            if art:
+                in_use.setdefault(art, []).append(n["name"])
+        items = core.list_artifacts()
+        prefixes = tuple(c["artifact"] for c in artifacts_sync.CORES.values())
+        extra_files = [x for x in items if not x["name"].startswith(prefixes)]
+        return page(request, "artifacts.html", a=a, role=a["role"], items=items, extra_files=extra_files, nodes=nodes,
                     panel_version=(artifacts_sync.latest_tag() or artifacts_sync.panel_version()).lstrip("vV"),
-                    wanted=[(k, v["artifact"], v["net"]) for k, v in protocols.FORMS.items() if v.get("deploy")])
+                    cores=artifacts_sync.CORES, jobs=artifacts_sync.job_status(), in_use=in_use)
+
+    @app.post("/admin/artifacts/download")
+    async def artifact_download(request: Request, a=Depends(admin)):
+        if a["role"] != "admin":
+            raise core.PanelError("forbidden", "загружать файлы может только администратор", 403)
+        form = await request.form()
+        key = str(form.get("core") or "").strip()
+        if key not in artifacts_sync.CORES:
+            raise core.PanelError("bad_core", "неизвестное ядро")
+        artifacts_sync.start_download(key)
+        request.session["flash_ok"] = f"Загрузка ядра {key} запущена в фоне."
+        return RedirectResponse("/admin/artifacts", 303)
+
+    @app.post("/admin/artifacts/delete")
+    async def artifact_delete(request: Request, a=Depends(admin)):
+        if a["role"] != "admin":
+            raise core.PanelError("forbidden", "удалять файлы может только администратор", 403)
+        form = await request.form()
+        name = str(form.get("name") or "").strip()
+        used = [n["name"] for n in conn.execute("SELECT id, name, protocol, params FROM nodes")
+                if protocols.is_deployed(n["protocol"], n["params"])
+                and (name == (art := protocols.FORMS.get(n["protocol"], {}).get("artifact"))
+                     or name.startswith(art + "-"))]
+        if used:
+            raise core.PanelError("in_use", f"ядро {name} используют инбаунды: {', '.join(used)}. Выключите (остановите) их и повторите.")
+        core.delete_artifact(name)
+        core._audit(conn, a_op(a), "delete_artifact", None, None, {"name": name})
+        request.session["flash_ok"] = f"Файл {name} удалён."
+        return RedirectResponse("/admin/artifacts", 303)
 
     @app.post("/admin/artifacts/sync-github")
     async def artifact_sync_github(request: Request, a=Depends(admin)):

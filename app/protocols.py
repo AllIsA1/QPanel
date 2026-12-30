@@ -354,10 +354,15 @@ def olcrtc(node: dict, p: dict, ctx: Ctx) -> str:
             f"#{p['key']}%{client}{extra}${ctx.label} {node['name']}".strip())
 
 
-# --- 10. SNOLC: snolc://host:port?key=<hex>#имя
+# --- 10. CROSSLOOM (бывш. SNOLC): crossloom://host:port?k=<ключ>&hk=<ssh host key>&sk=<client key>#имя
 def snolc(node: dict, p: dict, ctx: Ctx) -> str:
     _need(p, "public_key")
-    return f"snolc://{node['host']}:{p.get('public_port') or node['port']}?key={p['public_key']}#{_frag(ctx, node)}"
+    q = f"k={p['public_key']}"
+    if p.get("host_key"):
+        q += f"&hk={p['host_key']}"
+    if p.get("client_key"):
+        q += f"&sk={p['client_key']}"
+    return f"crossloom://{node['host']}:{p.get('public_port') or node['port']}?{q}#{_frag(ctx, node)}"
 
 
 def _pb_varint(value: int) -> bytes:
@@ -596,7 +601,7 @@ PROTOCOLS = {
     "qwdtt": ("QWDTT", qwdtt, ["password"]),
     "csqtt": ("CSQTT", csqtt, ["password"]),
     "olcrtc": ("OLCRTC", olcrtc, ["provider", "transport", "room", "key"]),
-    "snolc": ("SNOLC", snolc, ["public_key"]),
+    "snolc": ("Crossloom", snolc, ["public_key"]),
     "mieru": ("Mieru", mieru, []),
     "vless": ("VLESS", vless, []),
     "hysteria2": ("Hysteria 2", hysteria2, []),
@@ -641,11 +646,11 @@ FORMS = {
                    _f("mtu", "MTU", "int", 1280),
                    _f("multiplexing", "Мультиплексирование", "select:MULTIPLEXING_OFF=выкл|MULTIPLEXING_LOW=низкое|MULTIPLEXING_MIDDLE=среднее|MULTIPLEXING_HIGH=высокое", "MULTIPLEXING_LOW"),
                    _f("handshake_mode", "Рукопожатие", "select:HANDSHAKE_STANDARD=обычное|HANDSHAKE_NO_WAIT=0-RTT", "HANDSHAKE_STANDARD"), MEM]},
-    "snolc": {"deploy": True, "artifact": "snolc-server", "net": "tcp", "port": 8444,
-              "about": "Выходной узел SNOLC (Noise поверх TCP). Ключи создаются на узле при установке.",
+    "snolc": {"deploy": True, "artifact": "crossloom-server", "net": "tcp", "port": 8444,
+              "about": "Выходной узел Crossloom (модульный прокси: SSH/H2-транспорты). Ключи создаются на узле при установке.",
               "facts": ["public_key"], "fields": [
-                  _f("public_port", "Порт для клиентов", "int", "", "Если клиенты ходят не на порт узла (например, 443 через nginx stream, который по первым байтам отличает TLS сайта от рукопожатия SNOLC). Пусто - порт узла."),
-                  _f("exit_node", "Каскад: ID узла выхода", "int", "", "Пусто - трафик выходит с этого сервера. Иначе ID другого узла SNOLC (на другом сервере): клиенты подключаются сюда, а в интернет трафик выходит через тот узел. Пока выход не готов, вход ничего не пропускает (напрямую не выходит)."), MEM]},
+                  _f("public_port", "Порт для клиентов", "int", "", "Если клиенты ходят не на порт узла (например, 443 через nginx stream, который по первым байтам отличает TLS сайта от рукопожатия Crossloom). Пусто - порт узла."),
+                  _f("exit_node", "Каскад: ID узла выхода", "int", "", "Пусто - трафик выходит с этого сервера. Иначе ID другого узла Crossloom (на другом сервере): клиенты подключаются сюда, а в интернет трафик выходит через тот узел. Пока выход не готов, вход ничего не пропускает (напрямую не выходит)."), MEM]},
     "masterdns": {"deploy": True, "artifact": "masterdns-server", "net": "udp", "port": 53,
                   "about": "Туннель через DNS. Для боевой работы домену нужна NS-запись на этот узел. Ключ шифрования создаётся на узле.",
                   "facts": ["key"], "fields": [

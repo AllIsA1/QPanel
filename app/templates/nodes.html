@@ -12,7 +12,7 @@
 {% else %}<tr><td colspan="9"><div class="empty">{{ icon('server', 28) }}<div>Узлов пока нет. Добавьте первый ниже.</div></div></td></tr>{% endfor %}</table></div></div>
 <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(380px,1fr))">
 <div class="card fade"><h3>Добавить узел</h3><form method="post" action="/admin/nodes/new">
-<div class="inline"><input name="name" placeholder="имя, например NL-snolc" required aria-label="Имя"><select name="protocol" aria-label="Протокол">{% for k,v in protocols.items() if k not in hidden_protocols %}<option value="{{ k }}">{{ v[0] }}{{ ' — ставится из панели' if forms[k].deploy }}</option>{% endfor %}</select></div>
+<div class="inline"><input name="name" placeholder="имя, например NL-crossloom" required aria-label="Имя"><select name="protocol" aria-label="Протокол">{% for k,v in protocols.items() if k not in hidden_protocols %}<option value="{{ k }}">{{ v[0] }}{{ ' — ставится из панели' if forms[k].deploy }}</option>{% endfor %}</select></div>
 <div class="inline"><input name="host" placeholder="адрес сервера" required aria-label="Адрес"><input name="port" type="number" placeholder="порт (по умолчанию свой у протокола)" style="width:260px" aria-label="Порт"></div>
 <p class="hint">Дальше откроется страница узла: настройка протокола, установка службы и подключение агента.</p><button>{{ icon('plus', 16) }}Создать узел</button></form></div>
 <div class="card fade"><h3>Доступ групп к узлам</h3>{% for g in groups %}<form method="post" action="/admin/groups/{{ g.code }}/nodes" style="margin-bottom:16px">

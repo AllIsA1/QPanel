@@ -806,7 +806,8 @@ def _cascade_state(db, secret: bytes, n, nd: dict) -> dict | None:
 
 
 def _snolc_cascade(db, nd: dict) -> dict | None:
-    """Каскад SNOLC: общий ключ без личных логинов, выходу нужны только адрес и открытый ключ."""
+    """Каскад Crossloom (бывш. SNOLC): общий ключ без личных логинов; выходу нужны адрес,
+    ключ протокола, его SSH host key и клиентский ключ (вход ходит на выход по SSH)."""
     exit_id = str(nd["params"].get("exit_node", "")).strip()
     x = db.execute("SELECT * FROM nodes WHERE id=? AND protocol='snolc' AND enabled=1", (exit_id,)).fetchone() if exit_id.isdigit() else None
     if not x:
@@ -814,7 +815,8 @@ def _snolc_cascade(db, nd: dict) -> dict | None:
     f, xp = json.loads(x["facts"] or "{}"), json.loads(x["params"] or "{}")
     if not f.get("public_key"):
         return None  # выход ещё не установлен: вход ничего не пропускает, пока клиент каскада не поднят
-    return {"kind": "snolc", "host": x["host"], "port": int(xp.get("public_port") or x["port"]), "public_key": f["public_key"]}
+    return {"kind": "snolc", "host": x["host"], "port": int(xp.get("public_port") or x["port"]), "public_key": f["public_key"],
+            "host_key": f.get("host_key", ""), "client_key": f.get("client_key", ""), "loop_port": 24000 + int(exit_id) % 8000}
 
 
 def node_state(db, secret: bytes, node_id: int) -> dict:
@@ -948,6 +950,17 @@ def save_artifact(name: str, data: bytes) -> None:
     with open(path + ".part", "wb") as f:
         f.write(data)
     os.replace(path + ".part", path)
+
+
+def delete_artifact(name: str) -> None:
+    import os
+    if not ARTIFACT_NAME.match(name):
+        raise PanelError("bad_name", "имя файла: латиница, цифры, точка, дефис, подчёркивание")
+    path = os.path.join(artifact_dir(), name)
+    if not os.path.isfile(path):
+        raise PanelError("not_found", "файл не найден", 404)
+    os.remove(path)
+    _sha_cache.pop(path, None)
 
 
 def node_command(db, op: Op, node_id: int, action: str, arg: str = "") -> dict:
