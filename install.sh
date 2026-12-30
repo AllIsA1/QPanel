@@ -7,13 +7,14 @@
 # Вывод установки (pip и пр.) — в /tmp/qpanel-install.log, на экране только прогресс.
 set -euo pipefail
 LOG=/tmp/qpanel-install.log
+: > "$LOG"
 trap "echo \"=== $(date -Is) ПРЕРВАНО/ВЫХОД rc=$? строка=$LINENO ===\" >> $LOG" EXIT
 
-# Запуск через curl|bash: bash получает частичный поток и при обрыве молча
-# выходит. Перекачиваем себя целиком и выполняем уже с диска.
+# Запуск через curl|bash: перекачиваем себя целиком (с cache-buster'ом,
+# иначе GitHub raw отдаст старую кеш-копию) и выполняем уже с диска.
 if [[ ! -f "${BASH_SOURCE[0]:-}" ]]; then
   curl -fsSL --retry 3 -o /tmp/qpanel-install.sh \
-    'https://raw.githubusercontent.com/AllIsA1/QPanel/main/install.sh'
+    "https://raw.githubusercontent.com/AllIsA1/QPanel/main/install.sh?t=$(date +%s)"
   exec bash /tmp/qpanel-install.sh
 fi
 
