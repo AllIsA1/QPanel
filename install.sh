@@ -11,7 +11,7 @@ trap "echo \"=== $(date -Is) ПРЕРВАНО/ВЫХОД rc=$? строка=$LIN
 
 # Запуск через curl|bash: bash получает частичный поток и при обрыве молча
 # выходит. Перекачиваем себя целиком и выполняем уже с диска.
-if [[ ! -f "${BASH_SOURCE[0]}" ]]; then
+if [[ ! -f "${BASH_SOURCE[0]:-}" ]]; then
   curl -fsSL --retry 3 -o /tmp/qpanel-install.sh \
     'https://raw.githubusercontent.com/AllIsA1/QPanel/main/install.sh'
   exec bash /tmp/qpanel-install.sh
