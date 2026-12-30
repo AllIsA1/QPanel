@@ -13,13 +13,15 @@ trap "echo \"=== $(date -Is) ПРЕРВАНО/ВЫХОД rc=$? строка=$LIN
 # Запуск через curl|bash: перекачиваем себя целиком (с cache-buster'ом,
 # иначе GitHub raw отдаст старую кеш-копию) и выполняем уже с диска.
 if [[ ! -f "${BASH_SOURCE[0]:-}" ]]; then
-  echo "[install] качаю себя на /tmp/qpanel-install.sh …"
-  curl -fsSL --retry 3 -o /tmp/qpanel-install.sh \
+  DL=/tmp/qpanel-install.sh
+  echo "[install] качаю себя на $DL …"
+  curl -fsSL --retry 3 -o "$DL" \
     "https://raw.githubusercontent.com/AllIsA1/QPanel/main/install.sh?t=$(date +%s)" \
-  || curl -fsSL -o /tmp/qpanel-install.sh \
-    "https://cdn.jsdelivr.net/gh/AllIsA1/QPanel@main/install.sh"
-  echo "[install] запускаю $(wc -l < /tmp/qpanel-install.sh) строк"
-  exec bash /tmp/qpanel-install.sh
+  || curl -fsSL -o "$DL" \
+    "https://cdn.jsdelivr.net/gh/AllIsA1/QPanel@main/install.sh" \
+  || { echo "[install] не удалось скачать ни с одного зеркала:"; df -h /tmp / | tail -n +1; exit 1; }
+  echo "[install] запускаю $(wc -l < "$DL") строк"
+  exec bash "$DL"
 fi
 
 BRANCH="main"; DIR="/opt/qpanel"
