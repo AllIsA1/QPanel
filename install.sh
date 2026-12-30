@@ -5,9 +5,11 @@
 #
 # Скрипт сам спросит адрес панели, порт, логин и пароль — Enter принимает дефолты.
 set -euo pipefail
+trap 'echo "=== $(date -Is) ПРЕРВАНО/ВЫХОД rc=$? строка=$LINENO ===" >> /tmp/qpanel-install.log' EXIT
 
 BRANCH="main"; DIR="/opt/qpanel"
 REPO="https://github.com/AllIsA1/QPanel.git"
+echo "=== $(date -Is) Старт установки ===" >> /tmp/qpanel-install.log
 
 # ---------- прогресс-бар ----------
 exec 3>&1
@@ -103,18 +105,24 @@ step 55 "Загрузка QPanel…" bash -c "
 "
 
 step 80 "Установка Python-пакетов…" bash -c "
+  echo \"[\$(date +%T)] venv\"
   [[ -x '$DIR/venv/bin/python' ]] || python3 -m venv '$DIR/venv'
-  '$DIR/venv/bin/pip' install --retries 3 --timeout 30 -r '$DIR/requirements.txt'
+  echo \"[\$(date +%T)] pip start\"
+  '$DIR/venv/bin/pip' install --retries 2 --timeout 30 --progress-bar off -r '$DIR/requirements.txt' \
+    || '$DIR/venv/bin/pip' install --retries 2 --timeout 30 --progress-bar off -i https://mirror.yandex.ru/pypi/simple --trusted-host mirror.yandex.ru -r '$DIR/requirements.txt'
+  echo \"[\$(date +%T)] pip done\"
 "
 
 step 90 "Настройка…" bash -c "
+  echo \"[\$(date +%T)] каталоги и env\"
   install -d -m 700 /etc/qpanel /srv/qpanel/data /srv/qpanel/artifacts
   if [[ ! -f /etc/qpanel/panel.env ]]; then
     secret() { od -An -N48 -tx1 /dev/urandom | tr -d ' \n'; }
     ( umask 077; printf 'PANEL_SECRET=%s\nPANEL_SESSION_SECRET=%s\nPANEL_PUBLIC_URL=%s\nPANEL_DB=/srv/qpanel/panel.db\nQPANEL_UPDATE_FILE=/srv/qpanel/update.request\n' \
       \"\$(secret)\" \"\$(secret)\" '$URL' > /etc/qpanel/panel.env )
   fi
-  cd '$DIR' && PANEL_ADMIN_PASSWORD='$ADMIN_PASS' '$DIR/venv/bin/python' -m app.cli create-admin '$ADMIN_USER' 2>/dev/null || true
+  echo \"[\$(date +%T)] администратор\"
+  cd '$DIR' && PANEL_ADMIN_PASSWORD='$ADMIN_PASS' '$DIR/venv/bin/python' -m app.cli create-admin '$ADMIN_USER' 2>&1 || true
 "
 
 step 96 "Запуск сервиса…" bash -c "
