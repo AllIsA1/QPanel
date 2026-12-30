@@ -84,11 +84,13 @@ export DEBIAN_FRONTEND=noninteractive
 step 45 "Проверка зависимостей…" bash -c '
   need=0
   command -v python3 >/dev/null || need=1
-  command -v git >/dev/null || need=1
-  python3 -m venv --help >/dev/null 2>&1 || need=1
+  # --help проходит и без ensurepip, поэтому проверяем реальным созданием venv
+  rm -rf /tmp/qpanel-venv-test
+  python3 -m venv /tmp/qpanel-venv-test >/dev/null 2>&1 || need=1
+  rm -rf /tmp/qpanel-venv-test
   if [[ $need == 1 ]]; then
     apt-get update -qq -o Acquire::ForceIPv4=true || apt-get update -qq
-    apt-get install -y -qq python3 git python3-venv
+    apt-get install -y -qq python3 python3-venv
   fi
 '
 
@@ -106,7 +108,7 @@ step 55 "Загрузка QPanel…" bash -c "
 
 step 80 "Установка Python-пакетов…" bash -c "
   echo \"[\$(date +%T)] venv\"
-  [[ -x '$DIR/venv/bin/python' ]] || python3 -m venv '$DIR/venv'
+  [[ -x '$DIR/venv/bin/pip' ]] || { rm -rf '$DIR/venv'; python3 -m venv '$DIR/venv'; }
   echo \"[\$(date +%T)] pip start\"
   '$DIR/venv/bin/pip' install --retries 2 --timeout 30 --progress-bar off -r '$DIR/requirements.txt' \
     || '$DIR/venv/bin/pip' install --retries 2 --timeout 30 --progress-bar off -i https://mirror.yandex.ru/pypi/simple --trusted-host mirror.yandex.ru -r '$DIR/requirements.txt'
