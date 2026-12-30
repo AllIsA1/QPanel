@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # QPanel — установка одной командой, без Docker и без клиента YPtun.
 #
-#   bash <(curl -fsSL https://raw.githubusercontent.com/AllIsA1/QPanel/main/install.sh)
+#   curl -fsSL --retry 3 -o /tmp/qpanel-install.sh https://raw.githubusercontent.com/AllIsA1/QPanel/main/install.sh && sudo bash /tmp/qpanel-install.sh
 #
+# Важно: качайте файл целиком, не через curl|bash — при обрыве связи bash
+# выполнит частичный скрипт и молча завершится.
 # Скрипт сам спросит адрес панели, порт, логин и пароль — Enter принимает дефолты.
 set -euo pipefail
 trap 'echo "=== $(date -Is) ПРЕРВАНО/ВЫХОД rc=$? строка=$LINENO ===" >> /tmp/qpanel-install.log' EXIT
