@@ -140,28 +140,24 @@ class TestProtocolsAll19(unittest.TestCase):
         self.assertEqual(parsed["params"]["mport"], "20000-30000")
         self.assertTrue(parsed["params"]["insecure"])
 
-    def test_trojan_reality_spx_roundtrip(self):
-        n = _node("trojan", security="reality", pbk="TRPBK", sid="01", spx="/r", sni="sni.example.com")
-        link = protocols.build(n, _ctx())
-        self.assertTrue(link.startswith("trojan://"))
-        parsed = protocols.parse_share_link(link)
-        self.assertEqual(parsed["protocol"], "trojan")
-        self.assertEqual(parsed["params"]["spx"], "/r")
-        self.assertEqual(parsed["params"]["pbk"], "TRPBK")
+    def test_trojan_link_imports_as_custom(self):
+        # протокол Trojan удалён; trojan://-ссылка импортируется как произвольная
+        parsed = protocols.parse_share_link("trojan://pw@tr.example.com:443?security=reality&pbk=TRPBK&sid=01&spx=%2Fr#TR")
+        self.assertEqual(parsed["protocol"], "custom")
+        self.assertEqual(parsed["host"], "tr.example.com")
+        self.assertEqual(parsed["port"], 443)
+        self.assertIn("trojan://", parsed["params"]["share_link"])
 
-    def test_vmess_grpc_insecure_roundtrip(self):
-        n = _node("vmess", type="grpc", service_name="grpc-svc", security="tls", sni="vm.example.com", insecure=True)
-        link = protocols.build(n, _ctx())
-        self.assertTrue(link.startswith("vmess://"))
-        doc = json.loads(base64.b64decode(link[len("vmess://"):]).decode("utf-8"))
-        self.assertEqual(doc["net"], "grpc")
-        self.assertEqual(doc["path"], "grpc-svc")
-        self.assertEqual(doc["allowInsecure"], "1")
-        parsed = protocols.parse_share_link(link)
-        self.assertEqual(parsed["protocol"], "vmess")
-        self.assertEqual(parsed["params"]["type"], "grpc")
-        self.assertEqual(parsed["params"]["path"], "grpc-svc")
-        self.assertTrue(parsed["params"]["insecure"])
+    def test_vmess_link_imports_as_custom(self):
+        # протокол VMess удалён; vmess://-ссылка импортируется как произвольная
+        parsed = protocols.parse_share_link(
+            "vmess://" + base64.b64encode(json.dumps(
+                {"v": "2", "ps": "n", "add": "vm.example.com", "port": "443", "id": "u-1",
+                 "net": "ws", "tls": "tls", "sni": "vm.example.com", "path": "/x"}).encode()).decode())
+        self.assertEqual(parsed["protocol"], "custom")
+        self.assertEqual(parsed["host"], "vm.example.com")
+        self.assertEqual(parsed["port"], 443)
+        self.assertIn("vmess://", parsed["params"]["share_link"])
 
     def test_shadowsocks_roundtrip(self):
         n = _node("shadowsocks", port=8388, method="aes-256-gcm", password="pw")
@@ -172,26 +168,13 @@ class TestProtocolsAll19(unittest.TestCase):
         self.assertEqual(parsed["params"]["method"], "aes-256-gcm")
         self.assertEqual(parsed["params"]["password"], "pw")
 
-    def test_tuic_roundtrip(self):
-        n = _node(
-            "tuic",
-            congestion_control="cubic",
-            udp_relay_mode="quic",
-            alpn="h3",
-            sni="tuic.example.com",
-            insecure=True,
-        )
-        link = protocols.build(n, _ctx())
-        self.assertTrue(link.startswith("tuic://11111111-2222-4333-8444-555555555555:"))
-        q = parse_qs(urlsplit(link).query)
-        self.assertEqual(q["congestion_control"], ["cubic"])
-        self.assertEqual(q["udp_relay_mode"], ["quic"])
-        self.assertEqual(q["allow_insecure"], ["1"])
-        parsed = protocols.parse_share_link(link)
-        self.assertEqual(parsed["protocol"], "tuic")
-        self.assertEqual(parsed["params"]["congestion_control"], "cubic")
-        self.assertEqual(parsed["params"]["udp_relay_mode"], "quic")
-        self.assertTrue(parsed["params"]["insecure"])
+    def test_tuic_link_imports_as_custom(self):
+        # протокол TUIC удалён (Hysteria2 - лучшая замена); tuic://-ссылка импортируется как произвольная
+        parsed = protocols.parse_share_link("tuic://11111111-2222-4333-8444-555555555555:pw@tuic.example.com:443?congestion_control=bbr#EU-TUIC")
+        self.assertEqual(parsed["protocol"], "custom")
+        self.assertEqual(parsed["host"], "tuic.example.com")
+        self.assertEqual(parsed["port"], 443)
+        self.assertIn("tuic://", parsed["params"]["share_link"])
 
     def test_amneziawg_and_presets(self):
         for preset in ("minimal", "light", "standard", "strong", "site"):
@@ -235,8 +218,6 @@ class TestProtocolsAll19(unittest.TestCase):
 
     def test_validation_errors(self):
         with self.assertRaises(ValueError):
-            protocols.validate_form("trojan", {"security": "reality"})
-        with self.assertRaises(ValueError):
             protocols.validate_form("vless", {"security": "none", "extra": "{bad json"})
         with self.assertRaises(ValueError):
             protocols.validate_form("hysteria2", {"obfs": "gecko", "min_packet_size": "500", "max_packet_size": "100"})
@@ -254,8 +235,8 @@ class TestProtocolsAll19(unittest.TestCase):
         self.assertEqual(parsed["params"]["share_link"], "anytls://pass@example.org:8443#MyAny")
 
     def test_preview_link(self):
-        ok_link, ok_err = protocols.preview_link(_node("tuic"), b"sec")
-        self.assertTrue(ok_link and ok_link.startswith("tuic://"))
+        ok_link, ok_err = protocols.preview_link(_node("shadowsocks"), b"sec")
+        self.assertTrue(ok_link and ok_link.startswith("ss://"))
         self.assertIsNone(ok_err)
         bad_link, bad_err = protocols.preview_link(_node("vless", security="reality"), b"sec")
         self.assertIsNone(bad_link)
