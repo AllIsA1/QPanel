@@ -145,7 +145,12 @@ step 90 "Настройка…" bash -c "
       \"\$(secret)\" \"\$(secret)\" '$URL' > /etc/qpanel/panel.env )
   fi
   echo \"[\$(date +%T)] администратор\"
-  cd '$DIR' && PANEL_ADMIN_PASSWORD='$ADMIN_PASS' '$DIR/venv/bin/python' -m app.cli create-admin '$ADMIN_USER' 2>&1 || true
+  cd '$DIR' && PANEL_DB=/srv/qpanel/panel.db PANEL_ADMIN_PASSWORD='$ADMIN_PASS' '$DIR/venv/bin/python' -m app.cli create-admin '$ADMIN_USER' 2>&1 || true
+  if '$DIR/venv/bin/python' -c \"import sqlite3,sys; sys.exit(0 if sqlite3.connect('/srv/qpanel/panel.db').execute('SELECT 1 FROM admins WHERE login=?',('$ADMIN_USER',)).fetchone() else 1)\" 2>/dev/null; then
+    echo \"[\$(date +%T)] админ '$ADMIN_USER' создан\"
+  else
+    echo \"[\$(date +%T)] ОШИБКА: админ '$ADMIN_USER' не создан — см. лог выше\" >&2
+  fi
 "
 
 step 96 "Запуск сервиса…" bash <<QEOF
