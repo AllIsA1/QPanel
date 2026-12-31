@@ -1763,7 +1763,7 @@ class Hysteria2(Base):
         users = [(str(u.get("user") or u.get("id") or f"user{i}"), str(u.get("cred") or "")) for i, u in enumerate(node.get("allowed", []))]
         users = [(u, c) for u, c in users if c] or [("default", (passwords or [secrets.token_urlsafe(24)])[0])]
         cfg = [f"listen: 0.0.0.0:{int(node['port'])}", "tls:", f"  cert: {p.etc}/cert.pem", f"  key: {p.etc}/key.pem",
-               "auth:", "  type: userpass", "  users:"]
+               "auth:", "  type: userpass", "  userpass:"]
         cfg += [f"    {json.dumps(u)}: {json.dumps(c)}" for u, c in users]
         obfs = str(prm.get("obfs") or "none").lower()
         if obfs != "none":
