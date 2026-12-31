@@ -1754,20 +1754,22 @@ class Hysteria2(Base):
                   "-keyout", f"{p.etc}/key.pem", "-out", f"{p.etc}/cert.pem", "-days", "3650",
                   "-subj", f"/CN={host}", "-addext", f"subjectAltName=DNS:{host},IP:{host}"], check=True)
             a.write(stamp, host + "\n")
-        cfg = [f"listen: 0.0.0.0:{int(node['port'])}", "tls:", "  certs:", f"    - cert: {p.etc}/cert.pem", f"      key: {p.etc}/key.pem",
-               "auth:", "  passwords:"]
-        cfg += [f"    - {json.dumps(x)}" for x in passwords]
+        opw = str(prm.get("obfs_password") or "").strip()
+        if not opw and str(prm.get("obfs") or "none").lower() != "none":
+            stub = f"{p.etc}/obfs_password"
+            if not a.exists(stub):
+                a.write(stub, secrets.token_urlsafe(24) + "\n", 0o600)
+            opw = a.read(stub).strip()
+        users = [(str(u.get("user") or u.get("id") or f"user{i}"), str(u.get("cred") or "")) for i, u in enumerate(node.get("allowed", []))]
+        users = [(u, c) for u, c in users if c] or [("default", (passwords or [secrets.token_urlsafe(24)])[0])]
+        cfg = [f"listen: 0.0.0.0:{int(node['port'])}", "tls:", f"  cert: {p.etc}/cert.pem", f"  key: {p.etc}/key.pem",
+               "auth:", "  type: userpass", "  users:"]
+        cfg += [f"    {json.dumps(u)}: {json.dumps(c)}" for u, c in users]
         obfs = str(prm.get("obfs") or "none").lower()
         if obfs != "none":
-            opw = str(prm.get("obfs_password") or "")
-            cfg += ["obfs:", f"  type: {obfs}"]
-            if obfs == "salamander":
-                cfg += ["  salamander:"]
-                if opw:
-                    cfg += [f"    password: {json.dumps(opw)}"]
-            else:
+            cfg += ["obfs:", f"  {obfs}:", f"    password: {json.dumps(opw or 'default-psk-0123456789')}"]
+            if obfs == "gecko":
                 mn, mx = int(prm.get("min_packet_size") or 0), int(prm.get("max_packet_size") or 0)
-                cfg += ["  gecko:"]
                 if mn > 0:
                     cfg += [f"    minPacketSize: {mn}"]
                 if mx > 0:
@@ -1780,7 +1782,13 @@ class Hysteria2(Base):
     def facts(self, a, node, p):
         a.sh(["openssl", "x509", "-in", f"{p.etc}/cert.pem", "-outform", "der", "-out", f"{p.etc}/cert.der"], check=True)
         with open(a._l(f"{p.etc}/cert.der"), "rb") as f:
-            return {"pin_sha256": base64.b64encode(hashlib.sha256(f.read()).digest()).decode()}
+            facts = {"pin_sha256": base64.b64encode(hashlib.sha256(f.read()).digest()).decode()}
+        prm = node.get("params") or {}
+        if str(prm.get("obfs") or "none").lower() != "none":
+            stub = f"{p.etc}/stub_password"
+            if a.exists(stub):  # пароль, сгенерированный на узле, возвращаем в панель — иначе в ссылке его не будет
+                facts["obfs_password"] = a.read(stub).strip()
+        return facts
 
 
 class Shadowsocks(Base):
