@@ -24,7 +24,7 @@ try:
 except ImportError:  # запуск как пакета из тестов
     from .recipes import RECIPES, Paths
 
-VERSION = "40"
+VERSION = "41"
 GENERIC = ("drop", "update_agent", "uninstall_unit")  # команды, которые агент выполняет на любом узле
 BASE = "/opt/qp-node"
 SERVICE_USER = "qpnode"
@@ -434,6 +434,16 @@ class Agent:
         rec = RECIPES.get(node["protocol"]) if st.get("deploy") else None
         report = {"applied_version": node["version"], "agent_ver": VERSION}
         error = None
+        if st.get("deploy") and rec is None:
+            # протокол не известен агенту: не оставлять команду висеть
+            cmd = st.get("cmd")
+            if cmd and cmd["seq"] > loc["done_seq"]:
+                error = f"агент не знает протокол {node['protocol']}: обновите агент на сервере"
+                self.log("error", error)
+                loc["done_seq"] = cmd["seq"]
+                self.save_local(loc)
+                report["install"] = "failed"
+                report["done_seq"] = loc["done_seq"]
         gcmd = st.get("cmd")
         if gcmd and gcmd["seq"] > loc["done_seq"] and gcmd["action"] in GENERIC:
             try:

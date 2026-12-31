@@ -496,6 +496,7 @@ def create_app(db_path: str | None = None) -> FastAPI:
         node = next((n for n in core.list_nodes(conn) if n["id"] == nid), None)
         if not node:
             raise core.PanelError("not_found", "узел не найден", 404)
+        more.setdefault("certs", core.list_certs(conn))
         versions = [dict(r) for r in conn.execute("SELECT * FROM node_versions WHERE node_id=? ORDER BY version DESC", (nid,))]
         logs = [dict(r) for r in conn.execute("SELECT * FROM node_logs WHERE node_id=? ORDER BY id DESC LIMIT 50", (nid,))]
         spec = protocols.FORMS[node["protocol"]]
@@ -697,6 +698,40 @@ def create_app(db_path: str | None = None) -> FastAPI:
         core._audit(conn, a_op(a), "upload_artifact", None, None, {"name": file.filename, "size": len(data)})
         request.session["flash_ok"] = f"Файл {file.filename} загружен."
         return RedirectResponse("/admin/artifacts", 303)
+
+    @app.get("/admin/certs", response_class=HTMLResponse)
+    async def certs_page(request: Request, a=Depends(admin)):
+        return page(request, "certs.html", a=a, role=a["role"], certs=core.list_certs(conn))
+
+    @app.post("/admin/certs/add")
+    async def cert_add(request: Request, a=Depends(admin), name: str = Form(""), cert: str = Form(""),
+                       key: str = Form(""), path: str = Form("")):
+        if a["role"] != "admin":
+            raise core.PanelError("forbidden", "сертификаты добавляет только администратор", 403)
+        if path.strip():  # путь до файла на сервере панели: читаем содержимое сами
+            p = Path(path.strip()).expanduser()
+            if not p.is_file():
+                raise core.PanelError("bad_path", f"файл не найден: {p}")
+            text = p.read_text(errors="replace")
+            cert = cert or (text if "BEGIN CERTIFICATE" in text else "")
+            key = key or (text if "PRIVATE KEY" in text and "BEGIN CERTIFICATE" not in text else "")
+            if not cert and not key:
+                raise core.PanelError("bad_file", f"в файле {p} нет ни сертификата, ни ключа")
+        core.save_cert(conn, name, cert, key)
+        conn.commit()
+        core._audit(conn, a_op(a), "save_cert", None, None, {"name": name})
+        request.session["flash_ok"] = f"Сертификат «{name.strip()}» сохранён."
+        return RedirectResponse("/admin/certs", 303)
+
+    @app.post("/admin/certs/del")
+    async def cert_del(request: Request, a=Depends(admin), cert_id: int = Form(...)):
+        if a["role"] != "admin":
+            raise core.PanelError("forbidden", "удалять сертификаты может только администратор", 403)
+        core.delete_cert(conn, cert_id)
+        conn.commit()
+        core._audit(conn, a_op(a), "delete_cert", None, None, {"id": cert_id})
+        request.session["flash_ok"] = "Сертификат удалён."
+        return RedirectResponse("/admin/certs", 303)
 
     @app.get("/admin/reality-key")
     async def reality_key(a=Depends(admin)):

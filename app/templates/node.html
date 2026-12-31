@@ -4,6 +4,7 @@
 {% if f.key == 'pbk' %}<button type="button" class="ghost sm" style="float:right" onclick="genReality(this)">Сгенерировать</button>{% endif %}
 {% if f.kind == 'hidden' %}<input type="hidden" id="f_{{ f.key }}" name="f_{{ f.key }}" value="{{ v or '' }}">
 {% elif f.kind == 'bool' %}<label style="display:flex;gap:8px;align-items:center"><input id="f_{{ f.key }}" type="checkbox" name="f_{{ f.key }}" value="1" {{ 'checked' if v }}> включено</label>
+{% elif f.kind == "cert" %}<select id="f_{{ f.key }}" name="f_{{ f.key }}"><option value="">— на узле —</option>{% for c in certs|default([]) %}<option value="{{ c.id }}" {{ 'selected' if v|string == c.id|string }}>{{ c.name }}</option>{% endfor %}</select>
 {% elif f.kind.startswith('select:') %}<select id="f_{{ f.key }}" name="f_{{ f.key }}">{% for o in f.kind[7:].split('|') %}{% set ov, ol = o.split('=') %}<option value="{{ ov }}" {{ 'selected' if v|string == ov }}>{{ ol }}</option>{% endfor %}</select>
 {% elif f.kind == 'rooms' %}<input type="hidden" id="f_{{ f.key }}" name="f_{{ f.key }}" value="{{ v or '' }}"><div class="rooms-ed" id="rooms_ed" data-max="4"></div><noscript><span class="hint">Включите JavaScript, чтобы добавлять комнаты кнопками.</span></noscript>
 {% elif f.kind == 'area' or f.kind == 'json' %}<textarea id="f_{{ f.key }}" name="f_{{ f.key }}" rows="4">{{ (v|tojson) if (f.kind == 'json' and v != '' and v is not none) else (v or '') }}</textarea>

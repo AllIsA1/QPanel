@@ -12,6 +12,7 @@ import hashlib
 import hmac
 import json
 import re
+import secrets
 import uuid
 import zlib
 from dataclasses import dataclass
@@ -638,6 +639,7 @@ FORMS = {
                              "Узел с готовой ссылкой tt:// (поле ниже) остаётся ручным: панель его не трогает.",
                     "facts": ["hostname", "cert_pem"],
                     "fields": [_f("hostname", "Домен узла (TLS, SNI)", "text", "", "Имя в сертификате и в ссылке, например vpn.example.com. IP-адрес не подходит"),
+                               _f("cert_id", "TLS-сертификат панели", "cert", "", "Пусто — файлы ниже или самоподписанный на узле"),
                                _f("cert_path", "Файл сертификата (PEM)", "text", "", "Пусто — создаётся самоподписанный"),
                                _f("key_path", "Файл ключа (PEM)", "text", "", "Пусто — создаётся самоподписанный"),
                                _f("client_proto", "Протокол клиента", "select:http2=HTTP/2 (TCP)|http3=HTTP/3 (QUIC, UDP)", "http2",
@@ -734,7 +736,8 @@ FORMS = {
                       _f("sni", "SNI", "text", ""),
                       _f("alpn", "ALPN", "text", "h3"),
                       _f("obfs", "Обфускация", "select:none=Нет|salamander=salamander|gecko=gecko", "none"),
-                      _f("obfs_password", "Пароль обфускации", "secret", ""),
+                      _f("obfs_password", "Пароль обфускации", "secret", "", "Пусто — сгенерируется при сохранении"),
+                      _f("cert_id", "TLS-сертификат панели", "cert", "", "Пусто — самоподписанный сертификат на узле"),
                       _f("min_packet_size", "Gecko minPacketSize", "int", 0),
                       _f("max_packet_size", "Gecko maxPacketSize", "int", 0),
                       _f("mport", "Port hopping (mport)", "text", "", "Например 20000-30000"),
@@ -852,6 +855,11 @@ def validate_form(protocol: str, raw: dict) -> dict:
                 out[f["key"]] = int(v)
             except ValueError:
                 raise ValueError(f"поле «{f['label']}» должно быть числом")
+        elif kind == "cert":
+            try:
+                out[f["key"]] = int(v)
+            except ValueError:
+                raise ValueError(f"поле «{f['label']}» должно быть числом")
         elif kind == "json":
             try:
                 out[f["key"]] = json.loads(v)
@@ -914,6 +922,8 @@ def validate_form(protocol: str, raw: dict) -> dict:
         hi = int(out.get("max_packet_size") or 0)
         if lo > 0 and hi > 0 and lo > hi:
             raise ValueError("Hysteria 2: minPacketSize не может быть больше maxPacketSize")
+        if str(out.get("obfs") or "none").lower() != "none" and not str(out.get("obfs_password") or "").strip():
+            out["obfs_password"] = secrets.token_urlsafe(24)  # пароль обфускации генерируется, если не задан
     if protocol == "amneziawg":
         mtu = out.get("mtu")
         if mtu is not None and not 576 <= int(mtu) <= 1500:

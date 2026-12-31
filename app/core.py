@@ -57,6 +57,9 @@ CREATE TABLE IF NOT EXISTS devices(
   UNIQUE(user_id, hwid));
 CREATE TABLE IF NOT EXISTS ops(
   op_key TEXT PRIMARY KEY, user_id TEXT, action TEXT, result TEXT, ts TEXT);
+CREATE TABLE IF NOT EXISTS certs(
+  id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL, cert_pem TEXT NOT NULL, key_pem TEXT NOT NULL,
+  created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS audit(
   id INTEGER PRIMARY KEY, ts TEXT NOT NULL, actor TEXT NOT NULL, op_id TEXT NOT NULL,
   correlation_id TEXT, user_id TEXT, action TEXT NOT NULL, before TEXT, after TEXT, result TEXT NOT NULL);
@@ -523,6 +526,35 @@ def _node_view(r) -> dict:
     return d
 
 
+def list_certs(db) -> list[dict]:
+    return [dict(r) for r in db.execute("SELECT id, name, created_at FROM certs ORDER BY id DESC")]
+
+
+def get_cert(db, cert_id) -> dict | None:
+    r = db.execute("SELECT * FROM certs WHERE id=?", (cert_id,)).fetchone()
+    return dict(r) if r else None
+
+
+def save_cert(db, name: str, cert_pem: str, key_pem: str, cert_id=None) -> int:
+    name = (name or "").strip()[:60]
+    if not name:
+        raise PanelError("bad_name", "укажите название сертификата")
+    if "BEGIN CERTIFICATE" not in cert_pem:
+        raise PanelError("bad_cert", "в содержимом сертификата нет блока BEGIN CERTIFICATE")
+    if "PRIVATE KEY" not in key_pem:
+        raise PanelError("bad_key", "в содержимом ключа нет блока PRIVATE KEY")
+    now = iso(utcnow())
+    if cert_id:
+        db.execute("UPDATE certs SET name=?, cert_pem=?, key_pem=? WHERE id=?", (name, cert_pem, key_pem, cert_id))
+        return int(cert_id)
+    cur = db.execute("INSERT INTO certs(name, cert_pem, key_pem, created_at) VALUES(?,?,?,?)", (name, cert_pem, key_pem, now))
+    return cur.lastrowid
+
+
+def delete_cert(db, cert_id) -> None:
+    db.execute("DELETE FROM certs WHERE id=?", (cert_id,))
+
+
 def list_nodes(db) -> list[dict]:
     out = []
     for r in db.execute("SELECT * FROM nodes ORDER BY id"):
@@ -854,6 +886,11 @@ def node_state(db, secret: bytes, node_id: int) -> dict:
                     item["seq"] = seq
                 allowed.append(item)
     nd = _node_view(n)
+    prm = nd["params"] if "params" in nd else json.loads(n["params"] or "{}")
+    if prm.get("cert_id"):
+        c = get_cert(db, prm["cert_id"])
+        if c:
+            nd["params"] = {**prm, "cert_pem": c["cert_pem"], "key_pem": c["key_pem"]}
     cascade = _cascade_state(db, secret, n, nd) if n["protocol"] in CASCADE_PROTOCOLS else _snolc_cascade(db, nd) if n["protocol"] == "snolc" else None
     spec = protocols.FORMS.get(nd["protocol"], {})
     cmd = {"seq": nd["cmd_seq"], "action": nd["cmd"], "arg": nd.get("cmd_arg", "")} if nd["cmd_seq"] > nd["done_seq"] and nd["cmd"] else None

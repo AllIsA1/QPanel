@@ -30,6 +30,7 @@
   <a class="nav {{ 'on' if p.startswith('/admin/subscription') }}" href="/admin/subscription">{% if p.startswith('/admin/subscription') %}<i class="pill"></i>{% endif %}{{ icon('sliders') }}Подписка</a>
   <a class="nav {{ 'on' if p.startswith('/admin/billing') }}" href="/admin/billing">{% if p.startswith('/admin/billing') %}<i class="pill"></i>{% endif %}{{ icon('wallet') }}Биллинг</a>
   <a class="nav {{ 'on' if p.startswith('/admin/artifacts') }}" href="/admin/artifacts">{% if p.startswith('/admin/artifacts') %}<i class="pill"></i>{% endif %}{{ icon('inbox') }}Серверные части</a>
+  <a class="nav {{ 'on' if p.startswith('/admin/certs') }}" href="/admin/certs">{% if p.startswith('/admin/certs') %}<i class="pill"></i>{% endif %}{{ icon('lock') }}Сертификаты</a>
   <span class="nav-label">Система</span>
   <a class="nav {{ 'on' if p.startswith('/admin/audit') }}" href="/admin/audit">{% if p.startswith('/admin/audit') %}<i class="pill"></i>{% endif %}{{ icon('log') }}Журнал аудита</a>
   {% if role == 'admin' %}<a class="nav {{ 'on' if p.startswith('/admin/notifications') }}" href="/admin/notifications">{% if p.startswith('/admin/notifications') %}<i class="pill"></i>{% endif %}{{ icon('bell') }}Уведомления</a>

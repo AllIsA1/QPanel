@@ -1266,7 +1266,13 @@ class TrustTunnel(Base):
         """Самоподписанный сертификат создаётся один раз для домена узла: ссылки с ним продолжают работать после переустановки."""
         cert, key, own = self._cert(node, p)
         a.mkdir(f"{p.etc}/certs", 0o755)
-        if own:
+        prm = node["params"]
+        if prm.get("cert_pem") and prm.get("key_pem"):  # сертификат из панели: копируется на узел
+            for name, text in (("cert.pem", prm["cert_pem"]), ("key.pem", prm["key_pem"])):
+                path = f"{p.etc}/certs/{name}"
+                if not a.exists(path) or a.read(path) != text:
+                    a.write(path, text if text.endswith("\n") else text + "\n", 0o600 if name == "key.pem" else 0o644)
+        elif own:
             host, stamp = str(node["params"]["hostname"]).strip().lower(), f"{p.etc}/certs/host.txt"
             if a.exists(cert) and a.exists(key) and not a.exists(stamp):  # сертификат поставлен прежней настройкой: оставляем, если он выписан на этот домен
                 txt = a.sh(["openssl", "x509", "-in", cert, "-noout", "-text"], check=False)[1]
@@ -1630,14 +1636,20 @@ class Xray(Base):
             }
         elif sec == "tls":
             host = par.get("host") or node["host"]
-            le = f"/etc/letsencrypt/live/{host}"
-            if a.sh(["test", "-f", le + "/fullchain.pem"], check=False)[0] == 0:
-                cert, key = le + "/fullchain.pem", le + "/privkey.pem"
+            if par.get("cert_pem") and par.get("key_pem"):  # сертификат из панели
+                cert, key = f"{p.etc}/panel.crt", f"{p.etc}/panel.key"
+                for path, text in ((cert, par["cert_pem"]), (key, par["key_pem"])):
+                    if not a.exists(path) or a.read(path) != text:
+                        a.write(path, text if text.endswith("\n") else text + "\n", 0o600 if path == key else 0o644)
             else:
-                cert, key = f"{p.state}/tls.crt", f"{p.state}/tls.key"
-                if not a.exists(cert):
-                    a.sh(["openssl", "req", "-x509", "-nodes", "-days", "3650", "-newkey", "rsa:2048",
-                          "-keyout", key, "-out", cert, "-subj", f"/CN={host}"], check=True)
+                le = f"/etc/letsencrypt/live/{host}"
+                if a.sh(["test", "-f", le + "/fullchain.pem"], check=False)[0] == 0:
+                    cert, key = le + "/fullchain.pem", le + "/privkey.pem"
+                else:
+                    cert, key = f"{p.state}/tls.crt", f"{p.state}/tls.key"
+                    if not a.exists(cert):
+                        a.sh(["openssl", "req", "-x509", "-nodes", "-days", "3650", "-newkey", "rsa:2048",
+                              "-keyout", key, "-out", cert, "-subj", f"/CN={host}"], check=True)
             ss["tlsSettings"] = {"serverName": sni, "certificates": [{"certificatePath": cert, "keyPath": key}]}
         if net == "ws":
             ss["wsSettings"] = {"path": str(par.get("path") or "/"), "host": str(par.get("host") or "")}
@@ -1713,7 +1725,12 @@ class Hysteria2(Base):
             passwords = [a.read(stub).strip()]
         host = str(node.get("host") or "localhost").strip()
         stamp = f"{p.etc}/host.txt"
-        if not (a.exists(f"{p.etc}/cert.pem") and a.exists(stamp) and a.read(stamp).strip() == host):
+        if prm.get("cert_pem") and prm.get("key_pem"):  # сертификат из панели: копируется на узел
+            for name, text in (("cert.pem", prm["cert_pem"]), ("key.pem", prm["key_pem"])):
+                path = f"{p.etc}/{name}"
+                if not a.exists(path) or a.read(path) != text:
+                    a.write(path, text if text.endswith("\n") else text + "\n", 0o600 if name == "key.pem" else 0o644)
+        elif not (a.exists(f"{p.etc}/cert.pem") and a.exists(stamp) and a.read(stamp).strip() == host):
             a.sh(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes",
                   "-keyout", f"{p.etc}/key.pem", "-out", f"{p.etc}/cert.pem", "-days", "3650",
                   "-subj", f"/CN={host}", "-addext", f"subjectAltName=DNS:{host},IP:{host}"], check=True)
