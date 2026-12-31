@@ -45,7 +45,7 @@
 <dialog class="modal" id="addproto" aria-labelledby="addproto-t"><div class="modal-box">
   <div class="modal-head"><h3 id="addproto-t">Добавить протокол</h3><button type="button" class="icon-btn" data-close aria-label="Закрыть">{{ icon('x', 18) }}</button></div>
   <form method="post" action="/admin/servers/{{ srv.id }}/protocols">
-    <div class="field"><label for="ap_proto">Протокол</label><select id="ap_proto" name="protocol">{% for k,v in protocols.items() if k not in hidden_protocols %}<option value="{{ k }}">{{ v[0] }}{{ ' — ставится из панели' if forms[k].deploy }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="ap_proto">Протокол</label><select id="ap_proto" name="protocol">{% for k,v in protocols.items() if k not in hidden_protocols %}<option value="{{ k }}">{{ v[0] }}</option>{% endfor %}</select></div>
     <div class="field"><label for="ap_name">Название</label><input id="ap_name" name="name" placeholder="например, snolc-main" required autocomplete="off"></div>
     <div class="field"><label for="ap_port">Порт</label><input id="ap_port" name="port" type="number" min="1" max="65535" placeholder="по умолчанию свой у протокола"></div>
     <div class="modal-foot"><button type="button" class="ghost" data-close>Отмена</button><button>Добавить</button></div>

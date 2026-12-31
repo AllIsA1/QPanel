@@ -48,6 +48,10 @@ CORES = {
               "src": "github.com/yanisplugg/yptun (rust-core)"},
     "olcrtc": {"label": "OlcRTC", "artifact": "olcrtc", "net": None, "kind": "olcrtc",
                "src": "github.com/ghostlane-project/olcrtc"},
+    "hysteria2": {"label": "Hysteria 2", "artifact": "hysteria-server", "net": "udp", "kind": "hysteria",
+                  "src": "github.com/apernet/hysteria"},
+    "shadowsocks": {"label": "Shadowsocks (rust)", "artifact": "shadowsocks-server", "net": "tcp+udp", "kind": "shadowsocks",
+                    "src": "github.com/shadowsocks/shadowsocks-rust"},
 }
 
 _OLCRTC_TAG = "v0.22.0"
@@ -224,6 +228,18 @@ def fetch_core(key: str, arch: str = "all") -> dict:
         out = _go_build("yanisplugg/yptun", "rust-core", ".", "wdtt-server", sub="wdtt-server")
     elif kind == "olcrtc":
         out = _go_build("ghostlane-project/olcrtc", _OLCRTC_TAG, "./cmd/olcrtc", "olcrtc")
+    elif kind == "hysteria":
+        rel = _release("apernet/hysteria")
+        out = {arch: _gz(_download(_asset(rel, f"hysteria-linux-{arch}"))) for arch in ("amd64", "arm64")}
+    elif kind == "shadowsocks":
+        rel = _release("shadowsocks/shadowsocks-rust")
+        ver = (rel.get("tag_name") or "").lstrip("v")
+        out = {}
+        for arch, target in (("amd64", "x86_64-unknown-linux-gnu"), ("arm64", "aarch64-unknown-linux-gnu")):
+            data = _download(_asset(rel, f"shadowsocks-v{ver}.{target}.tar.xz"))
+            with tarfile.open(fileobj=io.BytesIO(data), mode="r:xz") as tf:
+                m = next(m for m in tf.getmembers() if m.isfile() and m.name.endswith("/ssserver"))
+                out[arch] = _gz(tf.extractfile(m).read())
     else:
         raise RuntimeError(f"неизвестный тип ядра: {kind}")
     if arch in ("amd64", "arm64"):

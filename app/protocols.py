@@ -535,6 +535,9 @@ def hysteria2(node: dict, p: dict, ctx: Ctx) -> str:
 def shadowsocks(node: dict, p: dict, ctx: Ctx) -> str:
     method = str(p.get("method") or "aes-256-gcm").strip()
     password = str(p.get("password") or "").strip() or ctx.cred("shadowsocks")
+    if method.startswith("2022-blake3"):
+        size = 16 if method.endswith("128") else 32
+        password = base64.b64encode(hashlib.sha256(password.encode()).digest()[:size]).decode()
     port = int(p.get("public_port") or node["port"])
     userinfo = _b64u(f"{method}:{password}".encode())
     host = f"[{node['host']}]" if ":" in str(node["host"]) and not str(node["host"]).startswith("[") else node["host"]
@@ -723,8 +726,8 @@ FORMS = {
                   _f("service_name", "gRPC ServiceName", "text", ""),
                   _f("extra", "xHTTP extra (JSON)", "area", "", "Необязательный JSON параметров xHTTP/domain-fronting"),
                   _f("insecure", "Пропускать проверку TLS-сертификата", "bool", False)]},
-    "hysteria2": {"deploy": False, "net": "udp", "port": 443,
-                  "about": "Внешний узел Hysteria 2 (QUIC/UDP). Поддерживаются obfs salamander/gecko, port hopping и лимиты скорости. Серверная часть ставится отдельно.",
+    "hysteria2": {"deploy": True, "artifact": "hysteria-server", "net": "udp", "port": 443,
+                  "about": "Hysteria 2 (QUIC/UDP): агент ставит hysteria2-server, obfs salamander/gecko, port hopping и лимиты скорости.",
                   "fields": [
                       _f("public_port", "Порт для клиентов", "int", "", "Пусто — порт узла"),
                       _f("password", "Общий пароль (необязательно)", "secret", "", "Пусто — выдаётся персональный пароль пользователя"),
@@ -739,8 +742,8 @@ FORMS = {
                       _f("down_mbps", "Лимит Download, Мбит/с", "int", 0),
                       _f("pin_sha256", "pinSHA256 сертификата", "text", ""),
                       _f("insecure", "Пропускать проверку TLS-сертификата", "bool", False)]},
-    "shadowsocks": {"deploy": False, "net": "tcp", "port": 8388,
-                    "about": "Внешний узел Shadowsocks (SIP002). Серверная часть ставится отдельно.",
+    "shadowsocks": {"deploy": True, "artifact": "shadowsocks-server", "net": "tcp+udp", "port": 8388,
+                    "about": "Shadowsocks (shadowsocks-rust): агент ставит ssserver, method из настроек, пароль - общий или персональный.",
                     "fields": [
                         _f("public_port", "Порт для клиентов", "int", "", "Пусто — порт узла"),
                         _f("method", "Метод шифрования", "select:aes-256-gcm=aes-256-gcm|chacha20-ietf-poly1305=chacha20-ietf-poly1305|2022-blake3-aes-128-gcm=2022-blake3-aes-128-gcm|2022-blake3-aes-256-gcm=2022-blake3-aes-256-gcm|aes-128-gcm=aes-128-gcm", "aes-256-gcm"),

@@ -1690,4 +1690,102 @@ class Xray(Base):
         return None
 
 
-RECIPES = {r.key: r for r in (Snolc(), MasterDns(), Freeturn(), AmneziaWG(), VkTurn(), QWdtt(), OlcRtc(), OpenFlux(), Mieru(), TrustTunnel(), Turnable(), Naive(), Xray())}
+class Hysteria2(Base):
+    """Hysteria 2 (QUIC): server listens on UDP, per-user passwords from panel creds or node password."""
+
+    key, artifact, net, exe = "hysteria2", "hysteria-server", "udp", "hysteria"
+
+    def exec_start(self, a, node, p):
+        return f"{p.bin}/{self.exe} server -c {p.etc}/config.yml"
+
+    def files(self, node, p):
+        return {}
+
+    def prepare(self, a, node, p):
+        prm = node["params"]
+        passwords = [str(prm.get("password") or "").strip()] if str(prm.get("password") or "").strip() else []
+        passwords += [str(u.get("cred") or "") for u in node.get("allowed", []) if str(u.get("cred") or "")]
+        passwords = list(dict.fromkeys(x for x in passwords if x))
+        if not passwords:
+            stub = f"{p.etc}/stub_password"
+            if not a.exists(stub):
+                a.write(stub, secrets.token_urlsafe(24) + "\n", 0o600)
+            passwords = [a.read(stub).strip()]
+        host = str(node.get("host") or "localhost").strip()
+        stamp = f"{p.etc}/host.txt"
+        if not (a.exists(f"{p.etc}/cert.pem") and a.exists(stamp) and a.read(stamp).strip() == host):
+            a.sh(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes",
+                  "-keyout", f"{p.etc}/key.pem", "-out", f"{p.etc}/cert.pem", "-days", "3650",
+                  "-subj", f"/CN={host}", "-addext", f"subjectAltName=DNS:{host},IP:{host}"], check=True)
+            a.write(stamp, host + "\n")
+        cfg = [f"listen: 0.0.0.0:{int(node['port'])}", "tls:", "  certs:", f"    - cert: {p.etc}/cert.pem", f"      key: {p.etc}/key.pem",
+               "auth:", "  passwords:"]
+        cfg += [f"    - {json.dumps(x)}" for x in passwords]
+        obfs = str(prm.get("obfs") or "none").lower()
+        if obfs != "none":
+            opw = str(prm.get("obfs_password") or "")
+            cfg += ["obfs:", f"  type: {obfs}"]
+            if obfs == "salamander":
+                cfg += ["  salamander:"]
+                if opw:
+                    cfg += [f"    password: {json.dumps(opw)}"]
+            else:
+                mn, mx = int(prm.get("min_packet_size") or 0), int(prm.get("max_packet_size") or 0)
+                cfg += ["  gecko:"]
+                if mn > 0:
+                    cfg += [f"    minPacketSize: {mn}"]
+                if mx > 0:
+                    cfg += [f"    maxPacketSize: {mx}"]
+        up, down = int(prm.get("up_mbps") or 0), int(prm.get("down_mbps") or 0)
+        if up > 0 or down > 0:
+            cfg += ["bandwidth:", f"  up: {up or 'unlimited'}", f"  down: {down or 'unlimited'}"]
+        a.write(f"{p.etc}/config.yml", "\n".join(cfg) + "\n")
+
+    def facts(self, a, node, p):
+        a.sh(["openssl", "x509", "-in", f"{p.etc}/cert.pem", "-outform", "der", "-out", f"{p.etc}/cert.der"], check=True)
+        with open(a._l(f"{p.etc}/cert.der"), "rb") as f:
+            return {"pin_sha256": base64.b64encode(hashlib.sha256(f.read()).digest()).decode()}
+
+
+class Shadowsocks(Base):
+    """Shadowsocks-rust: ssserver JSON config, per-user keys for 2022 methods."""
+
+    key, artifact, net, exe = "shadowsocks", "shadowsocks-server", "tcp", "ssserver"
+    extra_net = ("udp",)
+
+    def exec_start(self, a, node, p):
+        return f"{p.bin}/{self.exe} -c {p.etc}/config.json"
+
+    def files(self, node, p):
+        prm = node["params"]
+        method = str(prm.get("method") or "aes-256-gcm")
+        shared = str(prm.get("password") or "").strip()
+        creds = [str(u.get("cred") or "") for u in node.get("allowed", []) if str(u.get("cred") or "")]
+        if method.startswith("2022-blake3"):
+            size = 16 if "128" in method else 32
+            def conv(s):
+                return base64.b64encode(hashlib.sha256(s.encode()).digest()[:size]).decode()
+        else:
+            def conv(s):
+                return s
+        if shared:
+            server = {"listen": f"0.0.0.0:{int(node['port'])}", "method": method, "password": conv(shared)}
+        elif creds:
+            keys = [conv(c) for c in creds]
+            if len(keys) == 1:
+                server = {"listen": f"0.0.0.0:{int(node['port'])}", "method": method, "password": keys[0]}
+            else:
+                server = {"listen": f"0.0.0.0:{int(node['port'])}", "mode": "users", "method": method, "password": keys[0],
+                          "users": [{"password": k, "email": str(e.get("user_id") or i)} for i, (k, e) in enumerate(zip(keys, [u for u in node.get("allowed", []) if str(u.get("cred") or "")]))]}
+        else:
+            server = {"listen": f"0.0.0.0:{int(node['port'])}", "method": method, "password": "disabled" + secrets.token_hex(16)}
+        return {"config.json": json.dumps({"servers": [server]}, indent=2)}
+
+    def prepare(self, a, node, p):
+        pass
+
+    def facts(self, a, node, p):
+        return {}
+
+
+RECIPES = {r.key: r for r in (Snolc(), MasterDns(), Freeturn(), AmneziaWG(), VkTurn(), QWdtt(), OlcRtc(), OpenFlux(), Mieru(), TrustTunnel(), Turnable(), Naive(), Xray(), Hysteria2(), Shadowsocks())}
