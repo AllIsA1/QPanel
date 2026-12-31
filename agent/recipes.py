@@ -1784,10 +1784,11 @@ class Hysteria2(Base):
         with open(a._l(f"{p.etc}/cert.der"), "rb") as f:
             facts = {"pin_sha256": base64.b64encode(hashlib.sha256(f.read()).digest()).decode()}
         prm = node.get("params") or {}
-        if str(prm.get("obfs") or "none").lower() != "none":
-            stub = f"{p.etc}/stub_password"
-            if a.exists(stub):  # пароль, сгенерированный на узле, возвращаем в панель — иначе в ссылке его не будет
-                facts["obfs_password"] = a.read(stub).strip()
+        stub = f"{p.etc}/stub_password"
+        if a.exists(stub):  # пароли, сгенерированные на узле, возвращаем в панель — иначе в ссылке их не будет
+            facts["password"] = a.read(stub).strip()
+            if str(prm.get("obfs") or "none").lower() != "none":
+                facts["obfs_password"] = facts["password"]
         return facts
 
 
