@@ -1763,11 +1763,10 @@ class Hysteria2(Base):
         users = [(str(u.get("user") or u.get("id") or f"user{i}"), str(u.get("cred") or "")) for i, u in enumerate(node.get("allowed", []))]
         users = [(u, c) for u, c in users if c] or [("default", (passwords or [secrets.token_urlsafe(24)])[0])]
         cfg = [f"listen: 0.0.0.0:{int(node['port'])}", "tls:", f"  cert: {p.etc}/cert.pem", f"  key: {p.etc}/key.pem",
-               "auth:", "  type: userpass", "  userpass:"]
-        cfg += [f"    {json.dumps(u)}: {json.dumps(c)}" for u, c in users]
+               "auth:", "  type: password", f"  password: {json.dumps(passwords[0])}"]
         obfs = str(prm.get("obfs") or "none").lower()
         if obfs != "none":
-            cfg += ["obfs:", f"  {obfs}:", f"    password: {json.dumps(opw or 'default-psk-0123456789')}"]
+            cfg += ["obfs:", f"  type: {obfs}", f"  {obfs}:", f"    password: {json.dumps(opw or 'default-psk-0123456789')}"]
             if obfs == "gecko":
                 mn, mx = int(prm.get("min_packet_size") or 0), int(prm.get("max_packet_size") or 0)
                 if mn > 0:
