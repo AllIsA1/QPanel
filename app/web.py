@@ -378,11 +378,11 @@ def create_app(db_path: str | None = None) -> FastAPI:
         names = [protocols.PROTOCOLS[n["protocol"]][0] for n in core.user_nodes(conn, u)] if v["access"] else []
         st = extra.get_settings(conn)
         reason = u["error_notice"]  # свой текст отказа показываем отдельной строкой; стандартный уже есть в заголовке
-        left = (core.parse(v["expires_at"]) - core.utcnow()).total_seconds() / 86400
+        left = (core.parse(v["expires_at"]) - core.utcnow()).total_seconds() / 86400 if v["expires_at"] else None
         return templates.TemplateResponse(request, "sub_page.html", {
             "v": v, "sub_url": f"{base()}/sub/{token}", "page_url": f"{base()}/s/{token}", "protocols": names,
             "desktop": not re.search(r"Android|iPhone|iPad|iPod|Mobile", request.headers.get("user-agent", "")), "reason": reason,
-            "days_left": max(0, int(left + 0.999)) if left > 0 else None, "info": extra.public_info(conn, u),
+            "days_left": max(0, int(left + 0.999)) if left else None, "info": extra.public_info(conn, u),
             "gib": extra.fmt_gib})
 
     # ------------------------------------------------------------ админ-интерфейс
@@ -741,7 +741,7 @@ def create_app(db_path: str | None = None) -> FastAPI:
         res = core.create_user(
             conn, a_op(a), telegram_id=extra.parse_telegram_id(f.get("telegram_id", "")), label=str(f.get("label", "")),
             groups=[str(x) for x in f.getlist("group")] or None, days=days,
-            expires_at=extra.expiry_from_date("9999-12-31" if f.get("expires_forever") else str(f.get("expires_date", ""))),
+            expires_at="" if f.get("expires_forever") else extra.expiry_from_date(str(f.get("expires_date", ""))),
             traffic_limit_bytes=int(num(f.get("traffic_gb")) * GIB) if f.get("traffic_gb") is not None else None,
             reset_strategy=str(f.get("reset_strategy", "")) or None,
             device_limit=int(num(f.get("device_limit"), 3)) if f.get("device_limit") not in (None, "") else None,

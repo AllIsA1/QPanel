@@ -121,11 +121,36 @@ def _happ_subscription_descriptions(body: str) -> dict[str, str]:
     return found
 
 
+def _migrate_nullable_expires(db) -> None:
+    """expires_at стал nullable: NULL = подписка без ограничения по времени."""
+    info = {r[1]: r for r in db.execute("PRAGMA table_info(users)")}
+    if "expires_at" not in info or not info["expires_at"][3]:
+        return
+    cols = [r[1] for r in db.execute("PRAGMA table_info(users)")]
+    collist = ", ".join(cols)
+    db.executescript(f"""
+        CREATE TABLE users_new(id TEXT PRIMARY KEY, telegram_id INTEGER UNIQUE, kind TEXT NOT NULL DEFAULT 'paid',
+          label TEXT, group_code TEXT NOT NULL, expires_at TEXT, blocked INTEGER NOT NULL DEFAULT 0,
+          traffic_limit_bytes INTEGER NOT NULL DEFAULT 0, traffic_used_bytes INTEGER NOT NULL DEFAULT 0,
+          reset_strategy TEXT NOT NULL DEFAULT 'NO_RESET', reset_anchor TEXT NOT NULL, last_reset_at TEXT NOT NULL,
+          device_limit INTEGER NOT NULL DEFAULT 3, sub_token TEXT UNIQUE NOT NULL, cred_epoch INTEGER NOT NULL DEFAULT 1,
+          tags TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '', error_notice TEXT NOT NULL DEFAULT '',
+          seq INTEGER, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+          email TEXT NOT NULL DEFAULT '', online_at TEXT, last_node_id INTEGER,
+          lifetime_used_bytes INTEGER NOT NULL DEFAULT 0, profile_id INTEGER);
+        INSERT INTO users_new({collist}) SELECT {collist} FROM users;
+        DROP TABLE users;
+        ALTER TABLE users_new RENAME TO users;
+    """)
+    db.execute("UPDATE users SET expires_at=NULL WHERE expires_at LIKE '9999%'")  # старые бессрочные = NULL
+
+
 def migrate(db) -> None:
     db.executescript(SCHEMA)
     core._add_columns(db, "users", {
         "email": "TEXT NOT NULL DEFAULT ''", "online_at": "TEXT", "last_node_id": "INTEGER",
         "lifetime_used_bytes": "INTEGER NOT NULL DEFAULT 0", "profile_id": "INTEGER"})
+    _migrate_nullable_expires(db)
     core._add_columns(db, "nodes", {
         "country": "TEXT NOT NULL DEFAULT ''", "provider_id": "INTEGER", "tags": "TEXT NOT NULL DEFAULT ''",
         "note": "TEXT NOT NULL DEFAULT ''", "traffic_limit_bytes": "INTEGER NOT NULL DEFAULT 0",
@@ -302,7 +327,7 @@ def users_page(db, q="", status="", group="", sort="created", page=1, per=50) ->
     counts["online"] = sum(1 for i in items if i["online"])
     if status in STATUSES:
         items = [i for i in items if i["full_status"] == status]
-    keys = {"created": (lambda i: i["created_at"], True), "expire": (lambda i: i["expires_at"], False),
+    keys = {"created": (lambda i: i["created_at"], True), "expire": (lambda i: i["expires_at"] or "9999", False),
             "traffic": (lambda i: i["traffic_used_bytes"], True), "name": (lambda i: i["label"] or i["id"], False),
             "online": (lambda i: i["online_at"] or "", True)}
     fn, rev = keys.get(sort, keys["created"])
@@ -365,8 +390,8 @@ def save_user(db, op: Op, uid: str, *, label=None, email=None, telegram_id=..., 
             f["tags"] = core.clean_tags(tags)
         if error_notice is not None:
             f["error_notice"] = error_notice.strip()
-        if expires_at:
-            f["expires_at"] = iso(parse(expires_at))
+        if expires_at is not None:
+            f["expires_at"] = iso(parse(expires_at)) if expires_at else None
         if traffic_limit_bytes is not None:
             f["traffic_limit_bytes"] = max(0, int(traffic_limit_bytes))
         if device_limit is not None:
@@ -1660,7 +1685,7 @@ def tick(db) -> None:
             if pct >= n["notify_percent"] and _once(db, f"srvpct:{n['id']}:{now.strftime('%Y-%m')}"):
                 emit(db, "node.traffic", {"node": n["name"], "percent": pct}, f"Сервер {n['name']}: израсходовано {pct}% трафика")
     warn = int(st["expiry_warn_days"] or 0)
-    for r in db.execute("SELECT * FROM users WHERE blocked=0").fetchall():
+    for r in db.execute("SELECT * FROM users WHERE blocked=0 AND expires_at IS NOT NULL").fetchall():
         left = (parse(r["expires_at"]) - now).total_seconds() / 86400
         if left <= 0 and _once(db, f"expired:{r['id']}:{r['expires_at']}"):
             emit(db, "user.expired", {"user_id": r["id"], "label": r["label"]}, f"Подписка истекла: {r['label'] or r['id'][:8]}")
@@ -1696,10 +1721,12 @@ def _local(ts):
 
 
 def fmt_dt(ts, secs=False) -> str:
+    if ts is None:
+        return "∞"
     d = _local(ts)
     if not d:
         return "—"
-    return "бессрочно" if d.year >= 9999 else d.strftime("%d.%m.%Y %H:%M" + (":%S" if secs else ""))
+    return "∞" if d.year >= 9999 else d.strftime("%d.%m.%Y %H:%M" + (":%S" if secs else ""))
 
 
 def fmt_dts(ts) -> str:
@@ -1712,10 +1739,12 @@ def fmt_dm(ts) -> str:
 
 
 def fmt_d(ts) -> str:
+    if ts is None:
+        return "∞"
     d = _local(ts)
     if not d:
         return "—"
-    return "бессрочно" if d.year >= 9999 else d.strftime("%d.%m.%Y")
+    return "∞" if d.year >= 9999 else d.strftime("%d.%m.%Y")
 
 
 def fmt_num(x) -> str:

@@ -13,7 +13,7 @@
   <section class="card fade pub-hero">
     <span class="badge {{ 'ok' if v.status == 'active' and not v.limited else 'warn' if v.limited else 'bad' }}">{{ 'подписка активна' if v.status == 'active' and not v.limited else 'лимит трафика исчерпан' if v.limited and v.status == 'active' else 'срок истёк' if v.status == 'expired' else 'доступ закрыт' }}</span>
     <h1>{% if v.access %}Всё готово к подключению{% elif v.status == 'expired' %}Срок подписки истёк{% elif v.status == 'disabled' %}Доступ закрыт{% else %}Лимит трафика исчерпан{% endif %}</h1>
-    <p class="lead">{% if v.status == 'expired' %}Действовала до {{ v.expires_at|d }}.{% elif v.expires_at|d == 'бессрочно' %}Действует <b>бессрочно</b>{% else %}Действует до <b>{{ v.expires_at|d }}</b>{% if days_left is not none %} · {{ ('остался ' ~ days_left ~ ' дн.') if days_left < 31 else ('ещё ' ~ days_left ~ ' дн.') }}{% endif %}{% endif %}</p>
+    <p class="lead">{% if v.status == 'expired' %}Действовала до {{ v.expires_at|d }}.{% elif not v.expires_at %}Действует <b>бессрочно</b>{% else %}Действует до <b>{{ v.expires_at|d }}</b>{% if days_left is not none %} · {{ ('остался ' ~ days_left ~ ' дн.') if days_left < 31 else ('ещё ' ~ days_left ~ ' дн.') }}{% endif %}{% endif %}</p>
     {% if reason %}<p class="pub-why">{{ reason }}</p>{% endif %}
     <div class="pub-meters">
       <div><div class="pm-h"><span>Трафик</span><b>{% if v.traffic_limit_bytes %}{{ gib(v.traffic_used_bytes) }} из {{ gib(v.traffic_limit_bytes) }} ГиБ{% else %}{{ gib(v.traffic_used_bytes) }} ГиБ · без лимита{% endif %}</b></div>

@@ -233,7 +233,7 @@
     function applyFore() {
       if (!fore) return;
       inp.disabled = fore.checked;
-      if (fore.checked) inp.value = '9999-12-31';
+      if (fore.checked) inp.value = '';
       show();
     }
     box.addEventListener('click', function (e) {

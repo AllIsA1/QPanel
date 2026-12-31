@@ -45,7 +45,7 @@ CREATE TABLE IF NOT EXISTS group_nodes(
   group_code TEXT NOT NULL, node_id INTEGER NOT NULL, PRIMARY KEY(group_code, node_id));
 CREATE TABLE IF NOT EXISTS users(
   id TEXT PRIMARY KEY, telegram_id INTEGER UNIQUE, kind TEXT NOT NULL DEFAULT 'paid',
-  label TEXT, group_code TEXT NOT NULL, expires_at TEXT NOT NULL, blocked INTEGER NOT NULL DEFAULT 0,
+  label TEXT, group_code TEXT NOT NULL, expires_at TEXT, blocked INTEGER NOT NULL DEFAULT 0,
   traffic_limit_bytes INTEGER NOT NULL DEFAULT 0, traffic_used_bytes INTEGER NOT NULL DEFAULT 0,
   reset_strategy TEXT NOT NULL DEFAULT 'NO_RESET', reset_anchor TEXT NOT NULL, last_reset_at TEXT NOT NULL,
   device_limit INTEGER NOT NULL DEFAULT 3, sub_token TEXT UNIQUE NOT NULL, cred_epoch INTEGER NOT NULL DEFAULT 1,
@@ -254,7 +254,7 @@ def _apply_resets(db, u: dict) -> dict:
 def view(db, u: dict, with_token: bool = False) -> dict:
     u = _apply_resets(db, u)
     now = utcnow()
-    expired = parse(u["expires_at"]) <= now
+    expired = u["expires_at"] is not None and parse(u["expires_at"]) <= now
     limited = u["traffic_limit_bytes"] > 0 and u["traffic_used_bytes"] >= u["traffic_limit_bytes"]
     status = "disabled" if u["blocked"] else "expired" if expired else "active"
     next_reset = None
@@ -331,7 +331,7 @@ def create_user(db, op: Op, *, telegram_id=None, kind="paid", group="vpn", days=
         uid = str(uuidlib.uuid4())
         seq = (db.execute("SELECT COALESCE(MAX(seq),0)+1 FROM users").fetchone()[0])
         limit = g["traffic_limit_gb"] * GIB if traffic_limit_bytes is None else traffic_limit_bytes
-        until = iso(parse(expires_at)) if expires_at else iso(now + timedelta(days=days))
+        until = None if expires_at == "" else (iso(parse(expires_at)) if expires_at else iso(now + timedelta(days=days)))
         db.execute("INSERT INTO users(id,telegram_id,kind,label,group_code,expires_at,traffic_limit_bytes,"
                    "reset_strategy,reset_anchor,last_reset_at,device_limit,sub_token,seq,tags,notes,created_at,updated_at)"
                    " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -361,7 +361,7 @@ def sync_user(db, op: Op, user_id: str, *, label: str, groups: list[str], expire
         fields = {
             "label": clean_name(label),
             "group_code": primary["code"],
-            "expires_at": iso(parse(expires_at)),
+            "expires_at": iso(parse(expires_at)) if expires_at else None,
         }
         if tags is not None:
             fields["tags"] = clean_tags(tags)
@@ -384,8 +384,11 @@ def extend(db, op: Op, user_id: str, days: int) -> dict:
     """Действующая подписка: дни прибавляются к дате окончания; истёкшая: отсчёт от сейчас."""
     def work():
         u = _must(db, user_id)
-        base = max(utcnow(), parse(u["expires_at"]))
-        _touch(db, user_id, expires_at=iso(base + timedelta(days=days)))
+        if u["expires_at"]:
+            base = max(utcnow(), parse(u["expires_at"]))
+            _touch(db, user_id, expires_at=iso(base + timedelta(days=days)))
+        else:
+            _touch(db, user_id)  # бессрочная подписка остаётся бессрочной
         return {"user": get_user(db, user_id)}
     return run_op(db, op, "extend", user_id, work)
 
@@ -404,9 +407,9 @@ def apply_tariff(db, op: Op, user_id: str, group: str, days: int, *, trial: bool
         g = _group(db, group)
         now = utcnow()
         switching = u["group_code"] != group
-        was_expired = parse(u["expires_at"]) <= now
-        base = now if switching else max(now, parse(u["expires_at"]))
-        fields = dict(group_code=group, expires_at=iso(base + timedelta(days=days)),
+        was_expired = bool(u["expires_at"]) and parse(u["expires_at"]) <= now
+        base = now if switching else (max(now, parse(u["expires_at"])) if u["expires_at"] else None)
+        fields = dict(group_code=group, expires_at=iso(base + timedelta(days=days)) if base else None,
                       reset_strategy=g["reset_strategy"], traffic_limit_bytes=g["traffic_limit_gb"] * GIB,
                       device_limit=g["device_limit"], blocked=u["blocked"])
         if switching or (g["reset_strategy"] == "MONTH_ROLLING" and was_expired):
@@ -427,7 +430,7 @@ def set_blocked(db, op: Op, user_id: str, blocked: bool) -> dict:
 def set_expiry(db, op: Op, user_id: str, expires_at: str) -> dict:
     def work():
         _must(db, user_id)
-        _touch(db, user_id, expires_at=iso(parse(expires_at)))
+        _touch(db, user_id, expires_at=iso(parse(expires_at)) if expires_at else None)
         return {"user": get_user(db, user_id)}
     return run_op(db, op, "set_expiry", user_id, work)
 
@@ -691,8 +694,10 @@ def render_subscription(db, secret: bytes, u: dict, hwid: str | None = None, nam
     """Тело подписки: по одной ссылке на строку. Строки с # клиент пропускает."""
     v = view(db, u)
     total = v["traffic_limit_bytes"]
-    headers = {"subscription-userinfo": f"upload=0; download={v['traffic_used_bytes']}; total={total}; "
-                                        f"expire={int(parse(v['expires_at']).timestamp())}",
+    userinfo = f"upload=0; download={v['traffic_used_bytes']}; total={total}"
+    if v["expires_at"]:
+        userinfo += f"; expire={int(parse(v['expires_at']).timestamp())}"
+    headers = {"subscription-userinfo": userinfo + "; ",
                "profile-update-interval": "6", "profile-title": "QPanel"}
     from . import extra
     cfg = extra.get_settings(db)

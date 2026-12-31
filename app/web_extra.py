@@ -51,13 +51,13 @@ def register(app, conn, page, admin, a_op, public_url):
         if not raw:
             raise core.PanelError("not_found", "пользователь не найден", 404)
         gb = f.get("traffic_gb")
-        expires = "9999-12-31" if f.get("expires_forever") else str(f.get("expires_date", ""))
+        expires = str(f.get("expires_date", ""))
         extra.save_user(
             conn, a_op(a), uid, label=str(f.get("label", "")), email=str(f.get("email", "")),
             telegram_id=extra.parse_telegram_id(f.get("telegram_id", "")), notes=str(f.get("notes", "")), tags=str(f.get("tags", "")),
             groups=[str(x) for x in f.getlist("group")],
             profile_id=int(f["profile_id"]) if str(f.get("profile_id", "")).isdigit() else None,
-            expires_at=extra.expiry_from_date(expires, raw["expires_at"]),
+            expires_at=("" if f.get("expires_forever") else extra.expiry_from_date(expires, raw["expires_at"])),
             traffic_limit_bytes=int(num(gb) * core.GIB) if gb is not None else None,
             reset_strategy=str(f.get("reset_strategy", "")) or None,
             device_limit=int(num(f.get("device_limit"), raw["device_limit"])) if f.get("device_limit") not in (None, "") else None,
