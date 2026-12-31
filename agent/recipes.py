@@ -1491,11 +1491,26 @@ class Naive(Base):
     key, artifact, net, exe = "naive", "naive-server", "tcp", "sing-box"
     wait_after_start = 2
 
-    def cert_dir(self, node):
+    def cert_dir(self, node, p=None):
+        prm = node.get("params") or {}
+        if prm.get("cert_pem") and prm.get("key_pem"):  # сертификат из панели: кладём в каталог узла
+            return f"{p.state}/certs" if p else "/var/lib/qp/certs"
         host = node["host"]
         if not re.fullmatch(r"[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+", host):
             raise ValueError("NaiveProxy: нужен домен с сертификатом Let's Encrypt")
         return f"/etc/letsencrypt/live/{host}"
+
+    def cert_files(self, a, node, p):
+        prm = node["params"]
+        d = self.cert_dir(node, p)
+        if prm.get("cert_pem") and prm.get("key_pem"):
+            a.mkdir(d, 0o755)
+            for name, text in (("cert.pem", prm["cert_pem"]), ("key.pem", prm["key_pem"])):
+                path = f"{d}/{name}"
+                if not a.exists(path) or a.read(path) != text:
+                    a.write(path, text if text.endswith("\n") else text + "\n", 0o600 if name == "key.pem" else 0o644)
+            return f"{d}/cert.pem", f"{d}/key.pem"
+        return f"{d}/fullchain.pem", f"{d}/privkey.pem"
 
     def config(self, a, node, p, users):
         socks_port = int(node["params"].get("socks_port") or 0)
@@ -1520,8 +1535,8 @@ class Naive(Base):
         value = json.dumps(cfg, sort_keys=True)
         if a.exists(path) and a.read(path) == value:
             return False
-        cert = self.cert_dir(node)
-        cfg["inbounds"][0]["tls"].update(certificate_path=f"{cert}/fullchain.pem", key_path=f"{cert}/privkey.pem")
+        cert, key = self.cert_files(a, node, p)
+        cfg["inbounds"][0]["tls"].update(certificate_path=cert, key_path=key)
         a.sh([f"{p.bin}/{self.exe}", "check", "-c", "/dev/stdin"], stdin=json.dumps(cfg))
         a.write(path, value, 0o600)
         return True
@@ -1533,8 +1548,10 @@ class Naive(Base):
         return f"{p.bin}/{self.exe} run -c {p.etc}/naive.json"
 
     def unit_lines(self, node, p):
-        cert = self.cert_dir(node)
-        return [], [f"LoadCredential=naive-cert:{cert}/fullchain.pem", f"LoadCredential=naive-key:{cert}/privkey.pem"]
+        d = self.cert_dir(node, p)
+        if (node.get("params") or {}).get("cert_pem"):
+            return [], [f"LoadCredential=naive-cert:{d}/cert.pem", f"LoadCredential=naive-key:{d}/key.pem"]
+        return [], [f"LoadCredential=naive-cert:{d}/fullchain.pem", f"LoadCredential=naive-key:{d}/privkey.pem"]
 
     def post_start(self, a, node, p):
         a.sh(["systemctl", "is-active", a.unit_name(node)])
@@ -1551,8 +1568,10 @@ class Naive(Base):
 
     def prepare(self, a, node, p):
         self.config(a, node, p, [])
-        cert = self.cert_dir(node)
+        cert = self.cert_dir(node, p)
         unit = a.unit_name(node)
+        if (node.get("params") or {}).get("cert_pem"):
+            return
         a.write(self.renewal_hook(node), "#!/bin/sh\n"
                 f'[ "$RENEWED_LINEAGE" != "{cert}" ] || systemctl try-restart {unit}\n', 0o755)
 

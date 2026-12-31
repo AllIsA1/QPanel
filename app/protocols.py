@@ -600,7 +600,8 @@ MEM = _f("mem_mb", "Лимит памяти службы, МБ", "int", 256, "С
 FORMS = {
     "naive": {"deploy": True, "artifact": "naive-server", "net": "tcp", "port": 8460,
               "about": "NaiveProxy через HTTPS с личными ключами. Выход через локальный SOCKS5 каскада.",
-              "fields": [_f("socks_port", "Порт локального SOCKS5", "int", "", required=True), MEM]},
+              "fields": [_f("socks_port", "Порт локального SOCKS5", "int", "", required=True),
+                         _f("cert_id", "TLS-сертификат панели", "cert", "", "Пусто — самоподписанный на узле"), MEM]},
     "turnable": {"deploy": True, "artifact": "turnable-server", "net": "udp", "port": 56000,
                  "about": "Turnable через VK с выходом WireGuard. Подписка выдаёт профиль YPtun для Android.",
                  "fields": [_f("call_id", "Звонок VK", "secret", "", "Ссылка https://vk.ru/call/join/… или ID звонка", True), MEM]},
@@ -727,6 +728,7 @@ FORMS = {
                   _f("xhttp_mode", "Режим xHTTP", "select:auto=auto|packet-up=packet-up|stream-up=stream-up|stream-one=stream-one", "auto"),
                   _f("service_name", "gRPC ServiceName", "text", ""),
                   _f("extra", "xHTTP extra (JSON)", "area", "", "Необязательный JSON параметров xHTTP/domain-fronting"),
+                  _f("cert_id", "TLS-сертификат панели", "cert", "", "Пусто — самоподписанный на узле (для TLS)"),
                   _f("insecure", "Пропускать проверку TLS-сертификата", "bool", False)]},
     "hysteria2": {"deploy": True, "artifact": "hysteria-server", "net": "udp", "port": 443,
                   "about": "Hysteria 2 (QUIC/UDP): агент ставит hysteria2-server, obfs salamander/gecko, port hopping и лимиты скорости.",
