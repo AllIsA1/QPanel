@@ -505,7 +505,7 @@ def create_app(db_path: str | None = None) -> FastAPI:
         server = extra.server_of_node(conn, nid)
         node.update(stats=json.loads(row["stats"] or "{}"), stats_at=row["stats_at"], online=bool(server and server["online"]),
                     traffic_used_bytes=row["traffic_used_bytes"])
-        preview_val, preview_err = protocols.preview_link(node, secret)
+        preview_val, preview_err = protocols.preview_link({**node, "params": core.node_link_params(node)}, secret)
         return dict(node=node, server=server, versions=versions, logs=logs, spec=spec, extra=extra_keys,
                     series=extra.usage_series(conn, 14, nid),
                     node_hosts=[h for h in extra.host_list(conn) if h["node_id"] == nid],
@@ -624,7 +624,23 @@ def create_app(db_path: str | None = None) -> FastAPI:
         extra_files = [x for x in items if not x["name"].startswith(prefixes)]
         return page(request, "artifacts.html", a=a, role=a["role"], items=items, extra_files=extra_files, nodes=nodes,
                     panel_version=(artifacts_sync.latest_tag() or artifacts_sync.panel_version()).lstrip("vV"),
-                    cores=artifacts_sync.CORES, jobs=artifacts_sync.job_status(), in_use=in_use)
+                    cores=artifacts_sync.CORES, jobs=artifacts_sync.job_status(), in_use=in_use,
+                    go=artifacts_sync.go_status())
+
+    @app.post("/admin/artifacts/go")
+    async def artifact_install_go(request: Request, a=Depends(admin)):
+        """Ставит Go в GO_DIR: без него не собрать olcRTC, OpenFlux, QWDTT и Crossloom."""
+        if a["role"] != "admin":
+            raise core.PanelError("forbidden", "устанавливать Go может только администратор", 403)
+        form = await request.form()
+        min_go = str(form.get("min") or "").strip()
+        try:
+            binary = artifacts_sync.ensure_go(min_go)
+        except Exception as exc:  # noqa: BLE001 - показываем причину прямо панели
+            raise core.PanelError("go_install", f"Go не установлен: {str(exc)[:300]}") from exc
+        core._audit(conn, a_op(a), "install_go", None, None, {"path": binary})
+        request.session["flash_ok"] = f"Go установлен: {binary}"
+        return RedirectResponse("/admin/artifacts", 303)
 
     @app.post("/admin/artifacts/download")
     async def artifact_download(request: Request, a=Depends(admin)):

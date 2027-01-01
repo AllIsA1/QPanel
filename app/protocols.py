@@ -452,11 +452,17 @@ def vless(node: dict, p: dict, ctx: Ctx) -> str:
     net = str(p.get("type") or "tcp").strip().lower()
     security = str(p.get("security") or "reality").strip().lower()
     encryption = str(p.get("encryption") or "none").strip() or "none"
+    if node.get("server_id") and encryption != "none":
+        raise ValueError("VLESS Encryption не настроен сервером QPanel: используйте encryption=none")
     q: list[tuple[str, str]] = [("type", net), ("encryption", encryption), ("security", security)]
     # Согласовано с дефолтами серверного рецепта Xray (agent/recipes.py): TCP+REALITY => vision, sni www.microsoft.com
     flow = str(p.get("flow") or "").strip()
     if not flow and security == "reality" and net == "tcp":
         flow = "xtls-rprx-vision"
+    # flow имеет смысл только для XTLS-транспортов: с ws/xhttp/grpc/httpupgrade клиент
+    # молча не поднимется, если flow=xtls-rprx-vision попадёт в ссылку
+    if flow and net != "tcp":
+        flow = ""
     if flow:
         q.append(("flow", flow))
     sni = str(p.get("sni") or "").strip()
@@ -464,8 +470,13 @@ def vless(node: dict, p: dict, ctx: Ctx) -> str:
         sni = "www.microsoft.com"
     if sni:
         q.append(("sni", sni))
-    if p.get("fp"):
-        q.append(("fp", str(p["fp"]).strip()))
+    # fp - отпечаток TLS рукопожатия; для не-TLS security (none/vless-encryption) клиент его
+    # игнорирует, а лишний параметр путает при разборе ссылки
+    if security in ("reality", "tls"):
+        fp = str(p.get("fp") or "").strip()
+        if not fp:
+            fp = "chrome"
+        q.append(("fp", fp))
     if p.get("alpn"):
         q.append(("alpn", str(p["alpn"]).strip()))
     if security == "reality":
@@ -479,8 +490,10 @@ def vless(node: dict, p: dict, ctx: Ctx) -> str:
         q.append(("pbk", pbk))
         if p.get("sid"):
             q.append(("sid", str(p["sid"]).strip()))
-        if p.get("spx"):
-            q.append(("spx", str(p["spx"]).strip()))
+        # spx - путь к цели подмены. Пустой spx в ссылке Xray читает как "", а сервер рецепта
+        # по умолчанию берёт "/"; клиент и сервер должны совпадать
+        spx = str(p.get("spx") or "").strip() or "/"
+        q.append(("spx", spx))
     elif security == "tls" and p.get("insecure"):
         q.append(("allowInsecure", "1"))
     if net in ("ws", "httpupgrade", "xhttp", "splithttp"):
@@ -488,8 +501,11 @@ def vless(node: dict, p: dict, ctx: Ctx) -> str:
             q.append(("path", str(p["path"]).strip()))
         if p.get("host"):
             q.append(("host", str(p["host"]).strip()))
-        if net in ("xhttp", "splithttp") and p.get("xhttp_mode"):
-            q.append(("mode", str(p["xhttp_mode"]).strip()))
+        if net in ("xhttp", "splithttp"):
+            mode = str(p.get("xhttp_mode") or "").strip()
+            if not mode:
+                mode = "auto"
+            q.append(("mode", mode))
     elif net == "grpc" and p.get("service_name"):
         q.append(("serviceName", str(p["service_name"]).strip()))
     if p.get("extra"):
@@ -500,7 +516,8 @@ def vless(node: dict, p: dict, ctx: Ctx) -> str:
 
 # --- 14. Hysteria 2 (внешний сервер): hysteria2://password@host:port?sni=...&obfs=...#имя
 def hysteria2(node: dict, p: dict, ctx: Ctx) -> str:
-    password = str(p.get("password") or "").strip() or ctx.cred("hysteria2")
+    shared_password = str(p.get("password") or "").strip()
+    password = shared_password or ctx.cred("hysteria2")
     port = int(p.get("public_port") or node["port"])
     q: list[tuple[str, str]] = []
     if p.get("sni"):
@@ -523,16 +540,26 @@ def hysteria2(node: dict, p: dict, ctx: Ctx) -> str:
         q.append(("up", str(int(p["up_mbps"]))))
     if int(p.get("down_mbps") or 0) > 0:
         q.append(("down", str(int(p["down_mbps"]))))
-    if p.get("pin_sha256"):
-        q.append(("pinSHA256", str(p["pin_sha256"]).strip()))
-    if p.get("insecure"):
+    pin = str(p.get("pin_sha256") or "").strip()
+    if pin:
+        # Older agents reported DER SHA-256 in base64, while the Hysteria URI
+        # and official client require hexadecimal.
+        if not re.fullmatch(r"[0-9a-fA-F:]{64,95}", pin):
+            try:
+                decoded = base64.b64decode(pin, validate=True)
+                if len(decoded) == 32:
+                    pin = decoded.hex()
+            except ValueError:
+                pass
+        q.append(("pinSHA256", pin))
+    if p.get("insecure") or (str(p.get("self_signed") or "") == "1" and pin):
         q.append(("insecure", "1"))
     host = f"[{node['host']}]" if ":" in str(node["host"]) and not str(node["host"]).startswith("[") else node["host"]
     query = f"?{urlencode(q)}" if q else ""
     # With per-user credentials the server uses Hysteria's userpass auth.  Keep
     # the colon as the URI user/password separator; escaping the whole pair
     # makes clients send the UUID as the password and fail authentication.
-    user = str(ctx.user_uuid) if not p.get("password") else ""
+    user = str(p.get("username") or "") if shared_password else str(ctx.user_uuid)
     auth = f"{quote(user, safe='')}:{quote(password, safe='')}" if user else quote(password, safe='')
     return f"hysteria2://{auth}@{host}:{port}{query}#{_frag(ctx, node)}"
 
@@ -726,7 +753,7 @@ FORMS = {
                   _f("priv", "Приватный ключ REALITY", "hidden", "", ""),
                   _f("sid", "REALITY Short ID (sid)", "text", ""),
                   _f("spx", "REALITY SpiderX (spx)", "text", "/"),
-                  _f("encryption", "Encryption", "text", "none", "По умолчанию none; можно указать VLESS encryption-строку"),
+                   _f("encryption", "Encryption", "text", "none", "Для развёртывания панелью поддерживается только none"),
                   _f("alpn", "ALPN", "text", "", "Например h2,http/1.1"),
                   _f("path", "Path (WS / xHTTP / HTTPUpgrade)", "text", ""),
                   _f("host", "Host (WS / xHTTP / HTTPUpgrade)", "text", ""),
@@ -736,10 +763,11 @@ FORMS = {
                   _f("cert_id", "TLS-сертификат панели", "cert", "", "Пусто — самоподписанный на узле (для TLS)"),
                   _f("insecure", "Пропускать проверку TLS-сертификата", "bool", False)]},
     "hysteria2": {"deploy": True, "artifact": "hysteria-server", "net": "udp", "port": 443,
-                  "about": "Hysteria 2 (QUIC/UDP): агент ставит hysteria2-server, obfs salamander/gecko, port hopping и лимиты скорости.",
+                  "about": "Hysteria 2 (QUIC/UDP): агент ставит hysteria2-server, поддерживает obfs salamander/gecko и лимиты скорости. Перенаправление дополнительных портов настраивается отдельно.",
                   "fields": [
-                      _f("public_port", "Порт для клиентов", "int", "", "Пусто — порт узла"),
+                      _f("public_port", "Порт для клиентов", "int", "", "Пусто — порт узла. Если отличается, необходимо отдельно настроить UDP-перенаправление."),
                       _f("password", "Общий пароль (необязательно)", "secret", "", "Пусто — выдаётся персональный пароль пользователя"),
+                      _f("username", "Имя пользователя (для внешнего userpass)", "text", "", "Для развёрнутого панелью узла оставьте пустым"),
                       _f("sni", "SNI", "text", ""),
                       _f("alpn", "ALPN", "text", "h3"),
                       _f("obfs", "Обфускация", "select:none=Нет|salamander=salamander|gecko=gecko", "none"),
@@ -747,7 +775,7 @@ FORMS = {
                       _f("cert_id", "TLS-сертификат панели", "cert", "", "Пусто — самоподписанный сертификат на узле"),
                       _f("min_packet_size", "Gecko minPacketSize", "int", 0),
                       _f("max_packet_size", "Gecko maxPacketSize", "int", 0),
-                      _f("mport", "Port hopping (mport)", "text", "", "Например 20000-30000"),
+                      _f("mport", "Port hopping (mport)", "text", "", "Например 20000-30000. Правила перенаправления UDP-диапазона на порт узла настраиваются отдельно."),
                       _f("up_mbps", "Лимит Upload, Мбит/с", "int", 0),
                       _f("down_mbps", "Лимит Download, Мбит/с", "int", 0),
                       _f("pin_sha256", "pinSHA256 сертификата", "text", ""),
@@ -924,6 +952,8 @@ def validate_form(protocol: str, raw: dict) -> dict:
             json.loads(out["extra"])
         except ValueError:
             raise ValueError("поле «xHTTP extra (JSON)» — некорректный JSON")
+    if protocol == "vless" and str(out.get("encryption") or "none") != "none":
+        raise ValueError("VLESS Encryption не настроен сервером QPanel: используйте encryption=none")
     if protocol == "hysteria2":
         lo = int(out.get("min_packet_size") or 0)
         hi = int(out.get("max_packet_size") or 0)
@@ -993,7 +1023,7 @@ def parse_share_link(raw_link: str, fallback_name: str = "") -> dict:
             "alpn": q.get("alpn") or "",
             "pbk": q.get("pbk") or "",
             "sid": q.get("sid") or "",
-            "spx": q.get("spx") or "",
+            "spx": q.get("spx") or "/",
             "path": q.get("path") or "",
             "host": q.get("host") or "",
             "xhttp_mode": q.get("mode") or "auto",

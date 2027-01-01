@@ -24,7 +24,7 @@ try:
 except ImportError:  # запуск как пакета из тестов
     from .recipes import RECIPES, Paths
 
-VERSION = "41"
+VERSION = "42"
 GENERIC = ("drop", "update_agent", "uninstall_unit")  # команды, которые агент выполняет на любом узле
 BASE = "/opt/qp-node"
 SERVICE_USER = "qpnode"
@@ -164,7 +164,7 @@ class Agent:
         return self.read(path) if self.exists(path) else ""
 
     def configure(self, st, rec, p):
-        node = st["node"]
+        node = dict(st["node"], allowed=st.get("allowed", []))
         for rel, text in rec.files(node, p).items():
             self.write(f"{p.etc}/{rel}", text, 0o644)
         rec.prepare(self, node, p)
@@ -464,7 +464,9 @@ class Agent:
             cmd = st.get("cmd")
             try:
                 if cmd and cmd["seq"] > loc["done_seq"]:
-                    if loc["installed"] and cmd["action"] not in ("install", "uninstall") and loc["version"] != node["version"]:
+                    needs_apply = loc["version"] != node["version"] or loc.get("agent_ver") != VERSION
+                    binary_only = cmd["action"] == "install" and cmd.get("arg") == "binary-only"
+                    if loc["installed"] and (cmd["action"] not in ("install", "uninstall") or binary_only) and needs_apply:
                         # Команда (перезапуск и т. п.) помечает настройки применёнными, поэтому сначала записываем их:
                         # иначе сохранённые в панели изменения (комнаты, ключи) так и не доходили до узла.
                         self.reapply(st, rec)
@@ -472,12 +474,16 @@ class Agent:
                     loc.update(done_seq=cmd["seq"], version=node["version"],
                                installed=(loc["installed"] or cmd["action"] == "install") and cmd["action"] != "uninstall")
                 elif loc["installed"] and (loc["version"] != node["version"] or loc.get("agent_ver") != VERSION):
-                    # настройки изменились (или агент обновился): переписать конфигурацию; служба перезапускается,
-                    # если изменились настройки, а после обновления агента - только если изменился её unit
+                    # После обновления агента перезапускаем службу и при изменении
+                    # конфига протокола, даже если systemd unit остался прежним.
                     changed = loc["version"] != node["version"]
+                    protocol_config = {"vless": "xray.json", "hysteria2": "config.yml"}.get(node["protocol"])
+                    config_path = f"{self.paths(node).etc}/{protocol_config}" if protocol_config else ""
+                    old_config = self.read(config_path) if config_path and self.exists(config_path) else None
                     before = self.unit_text(node)
                     self.reapply(st, rec)
-                    if st["desired"] == "running" and (changed or self.unit_text(node) != before):
+                    config_changed = bool(config_path and self.exists(config_path) and self.read(config_path) != old_config)
+                    if st["desired"] == "running" and (changed or self.unit_text(node) != before or config_changed):
                         self.sh(["systemctl", "restart", self.unit_name(node)])
                     loc["version"] = node["version"]
                     self.log("info", f"применена версия настроек {node['version']}" if changed else "агент обновлён: конфигурация узла перечитана")

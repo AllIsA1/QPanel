@@ -29,6 +29,16 @@
 </tbody></table></div>
 {% if extra_files %}<p class="hint" style="margin-top:12px">Дополнительно загружено: {% for x in extra_files %}<span class="mono">{{ x.name }}</span> ({{ (x.size / 1048576) | round(1) }} МБ){% if not loop.last %}, {% endif %}{% endfor %}</p>{% endif %}
 </div>
+<div class="card fade"><h3>Go для сборки из исходников</h3>
+<p class="dim">OlcRTC, OpenFlux, QWDTT и Crossloom не публикуют готовые бинарники — панель собирает их сама. Раньше сборка падала, если на сервере не было Go; теперь Go ставится сюда автоматически при первой сборке.</p>
+{% if go.installed %}
+<p>Версия: <span class="mono">{{ go.version or 'go (версия не определилась)' }}</span><br><span class="dim mono">{{ go.path }}</span></p>
+<form method="post" action="/admin/artifacts/go" style="margin:0"><button class="ghost sm">{{ icon('download', 14) }}Переустановить Go</button></form>
+{% else %}
+<p><span class="badge warn">не найден</span> Go нужен для сборки OlcRTC, OpenFlux, QWDTT и Crossloom. Можно поставить сейчас или подождать — при первой сборке ядра он поставится сам.</p>
+<form method="post" action="/admin/artifacts/go" style="margin:0"><button class="sm">{{ icon('download', 14) }}Установить Go</button></form>
+{% endif %}
+</div>
 {% endif %}
 <div class="card fade"><h3>Обновить на узлах</h3>
 <p class="dim">Загрузили новое ядро — нажмите «Обновить»: агент скачает его (если сумма изменилась), заменит файл и перезапустит службу узла. Настройки и ключи остаются. Остановленные и выключенные узлы пропускаются.</p>

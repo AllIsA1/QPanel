@@ -7,6 +7,7 @@
 import base64
 import gzip
 import hashlib
+import ipaddress
 import json
 import os
 import random
@@ -129,6 +130,22 @@ def udp_redirect(a, node, on=True):
     chk = lambda r: a.sh(["iptables", "-t", "nat", "-C", "PREROUTING"] + r, check=False)[0] == 0
     while chk(["-p", "udp"] + tail):  # прежнее правило без addrtype перехватывало и чужой транзит
         a.sh(["iptables", "-t", "nat", "-D", "PREROUTING", "-p", "udp"] + tail, check=False)
+    have = chk(rule)
+    if on and not have:
+        a.sh(["iptables", "-t", "nat", "-I", "PREROUTING", "1"] + rule, check=False)
+    elif not on and have:
+        a.sh(["iptables", "-t", "nat", "-D", "PREROUTING"] + rule, check=False)
+
+
+def tcp_redirect(a, node, on=True):
+    """TCP-редирект: когда public_port отличается от порта узла, перенаправляем TCP-трафик на public_port на узловой порт.
+    Для VLESS и других TCP-протоколов, когда агент не запускается на порту public_port напрямую.
+    Правило ставится в PREROUTING и проверяет addrtype LOCAL, чтобы не перехватывать транзит трафик."""
+    pub, port = int(node["params"].get("public_port") or 0), int(node["port"])
+    if not pub or pub == port:
+        return
+    rule = ["-p", "tcp", "-m", "addrtype", "--dst-type", "LOCAL", "--dport", str(pub), "-j", "REDIRECT", "--to-ports", str(port)]
+    chk = lambda r: a.sh(["iptables", "-t", "nat", "-C", "PREROUTING"] + r, check=False)[0] == 0
     have = chk(rule)
     if on and not have:
         a.sh(["iptables", "-t", "nat", "-I", "PREROUTING", "1"] + rule, check=False)
@@ -1594,13 +1611,24 @@ class Xray(Base):
     def _reality(self, a, node, p):
         path = f"{p.secrets}/reality.json"
         par = node.get("params") or {}
+        existing = json.loads(a.read(path)) if a.exists(path) else {}
         if par.get("priv") and par.get("pbk"):
             # ключевая пара сгенерирована панелью: используем её, чтобы pbk в клиенте совпал с сервером
-            data = {"private": par["priv"], "public": par["pbk"], "sid": str(par.get("sid") or uuid.uuid4().hex[:16])}
-            a.write(path, json.dumps(data), 0o600)
+            same_keys = existing.get("private") == par["priv"] and existing.get("public") == par["pbk"]
+            sid = par.get("sid") or (existing.get("sid") if same_keys else "") or uuid.uuid4().hex[:16]
+            data = {"private": par["priv"], "public": par["pbk"], "sid": str(sid)}
+            if data != existing:
+                a.write(path, json.dumps(data), 0o600)
             return data
-        if a.exists(path):
-            return json.loads(a.read(path))
+        if existing:
+            if par.get("pbk") and par["pbk"] != existing.get("public"):
+                raise ValueError("VLESS REALITY: публичный ключ не совпадает с сохранённой парой на узле")
+            if par.get("sid") and existing.get("sid") != str(par["sid"]):
+                existing["sid"] = str(par["sid"])
+                a.write(path, json.dumps(existing), 0o600)
+            return existing
+        if par.get("pbk") and not par.get("priv"):
+            raise ValueError("VLESS REALITY: публичный ключ задан без приватного; нужна пара ключей или автоматическая генерация")
         rc, out = a.sh([f"{p.bin}/{self.exe}", "x25519"], check=False)
         priv = pub = ""
         for line in out.splitlines():
@@ -1625,12 +1653,13 @@ class Xray(Base):
 
     def config(self, a, node, p, users):
         par = node["params"]
-        r = self._reality(a, node, p)
-        sid = str(par.get("sid") or r["sid"])
+        if str(par.get("encryption") or "none").strip() != "none":
+            raise ValueError("VLESS Encryption не настроен сервером QPanel: используйте encryption=none")
         sni = str(par.get("sni") or "www.microsoft.com")
         net = str(par.get("type") or "tcp")
         sec = str(par.get("security") or "reality")
-        fp = str(par.get("fp") or "chrome")
+        r = self._reality(a, node, p) if sec == "reality" else {}
+        sid = str(par.get("sid") or r.get("sid") or "")
         flow = str(par.get("flow") or "")
         shared_uuid = str(par.get("uuid") or "").strip()
         if shared_uuid:
@@ -1710,14 +1739,18 @@ class Xray(Base):
         return f"{p.bin}/{self.exe} run -c {p.etc}/xray.json"
 
     def prepare(self, a, node, p):
-        self.config(a, node, p, [])
+        self.config(a, node, p, node.get("allowed", []))
 
     def sync_users(self, a, node, p, allowed, last):
         if self.config(a, node, p, allowed):
             user = a.node_user(node)
             a.sh(["chown", f"{user}:{user}", f"{p.etc}/xray.json"])
             a.sh(["systemctl", "restart", a.unit_name(node)])
+        tcp_redirect(a, node)  # public_port ≠ порт узла: клиенты ходят на public_port по TCP
         return []
+
+    def pre_uninstall(self, a, node, p):
+        tcp_redirect(a, node, on=False)
 
     def renewal_hook(self, node):
         return None
@@ -1735,15 +1768,10 @@ class Hysteria2(Base):
         return {}
 
     def prepare(self, a, node, p):
+        self.config(a, node, p, node.get("allowed", []))
+
+    def config(self, a, node, p, allowed):
         prm = node["params"]
-        passwords = [str(prm.get("password") or "").strip()] if str(prm.get("password") or "").strip() else []
-        passwords += [str(u.get("cred") or "") for u in node.get("allowed", []) if str(u.get("cred") or "")]
-        passwords = list(dict.fromkeys(x for x in passwords if x))
-        if not passwords:
-            stub = f"{p.etc}/stub_password"
-            if not a.exists(stub):
-                a.write(stub, secrets.token_urlsafe(24) + "\n", 0o600)
-            passwords = [a.read(stub).strip()]
         host = str(node.get("host") or "localhost").strip()
         stamp = f"{p.etc}/host.txt"
         if prm.get("cert_pem") and prm.get("key_pem"):  # сертификат из панели: копируется на узел
@@ -1751,10 +1779,15 @@ class Hysteria2(Base):
                 path = f"{p.etc}/{name}"
                 if not a.exists(path) or a.read(path) != text:
                     a.write(path, text if text.endswith("\n") else text + "\n", 0o600 if name == "key.pem" else 0o644)
-        elif not (a.exists(f"{p.etc}/cert.pem") and a.exists(stamp) and a.read(stamp).strip() == host):
+        elif not (a.exists(f"{p.etc}/cert.pem") and a.exists(f"{p.etc}/key.pem") and a.exists(stamp) and a.read(stamp).strip() == host):
+            try:
+                ipaddress.ip_address(host)
+                san = f"IP:{host}"
+            except ValueError:
+                san = f"DNS:{host}"
             a.sh(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes",
                   "-keyout", f"{p.etc}/key.pem", "-out", f"{p.etc}/cert.pem", "-days", "3650",
-                  "-subj", f"/CN={host}", "-addext", f"subjectAltName=DNS:{host},IP:{host}"], check=True)
+                  "-subj", f"/CN={host}", "-addext", f"subjectAltName={san}"], check=True)
             a.write(stamp, host + "\n")
         opw = str(prm.get("obfs_password") or "").strip()
         if not opw and str(prm.get("obfs") or "none").lower() != "none":
@@ -1762,43 +1795,75 @@ class Hysteria2(Base):
             if not a.exists(stub):
                 a.write(stub, secrets.token_urlsafe(24) + "\n", 0o600)
             opw = a.read(stub).strip()
-        users = [(str(u.get("user") or u.get("id") or f"user{i}"), str(u.get("cred") or "")) for i, u in enumerate(node.get("allowed", []))]
-        users = [(u, c) for u, c in users if c]
+        users = sorted((str(u["user_id"]), str(u["cred"])) for u in allowed if u.get("user_id") and u.get("cred"))
         cfg = [f"listen: 0.0.0.0:{int(node['port'])}", "tls:", f"  cert: {p.etc}/cert.pem", f"  key: {p.etc}/key.pem",
                "auth:"]
         if str(prm.get("password") or "").strip():
-            # A node-wide password is intentionally a single-password Hysteria auth.
-            cfg += ["  type: password", f"  password: {json.dumps(passwords[0])}"]
+            cfg += ["  type: password", f"  password: {json.dumps(str(prm['password']).strip())}"]
         else:
-            # Panel links carry user:password.  Keeping userpass here is essential:
-            # password-only auth would accept only the first user's credential.
-            users = users or [("default", passwords[0])]
+            if not users:
+                stub = f"{p.etc}/stub_password"
+                if not a.exists(stub):
+                    a.write(stub, secrets.token_urlsafe(24) + "\n", 0o600)
+                users = [("disabled", a.read(stub).strip())]
             cfg += ["  type: userpass", "  userpass:"]
             cfg += [f"    {json.dumps(u)}: {json.dumps(c)}" for u, c in users]
         obfs = str(prm.get("obfs") or "none").lower()
         if obfs != "none":
-            cfg += ["obfs:", f"  type: {obfs}", f"  {obfs}:", f"    password: {json.dumps(opw or 'default-psk-0123456789')}"]
+            if obfs not in ("salamander", "gecko") or not opw:
+                raise ValueError("Hysteria2: неверная обфускация или пустой пароль обфускации")
+            cfg += ["obfs:", f"  type: {obfs}", f"  {obfs}:", f"    password: {json.dumps(opw)}"]
             if obfs == "gecko":
                 mn, mx = int(prm.get("min_packet_size") or 0), int(prm.get("max_packet_size") or 0)
                 if mn > 0:
                     cfg += [f"    minPacketSize: {mn}"]
                 if mx > 0:
                     cfg += [f"    maxPacketSize: {mx}"]
+        # mport/public_port describe externally managed UDP forwarding.
         up, down = int(prm.get("up_mbps") or 0), int(prm.get("down_mbps") or 0)
         if up > 0 or down > 0:
-            cfg += ["bandwidth:", f"  up: {up or 'unlimited'}", f"  down: {down or 'unlimited'}"]
-        a.write(f"{p.etc}/config.yml", "\n".join(cfg) + "\n")
+            cfg += ["bandwidth:"]
+            if up > 0:
+                cfg += [f"  up: {json.dumps(str(up) + ' mbps')}"]
+            if down > 0:
+                cfg += [f"  down: {json.dumps(str(down) + ' mbps')}"]
+        path = f"{p.etc}/config.yml"
+        value = "\n".join(cfg) + "\n"
+        if a.exists(path) and a.read(path) == value:
+            return False
+        a.write(path, value, 0o600)
+        return True
+
+    def sync_users(self, a, node, p, allowed, last):
+        path = f"{p.etc}/config.yml"
+        previous = a.read(path) if a.exists(path) else None
+        if self.config(a, node, p, allowed):
+            try:
+                user = a.node_user(node)
+                a.sh(["chown", f"{user}:{user}", path])
+                a.sh(["systemctl", "restart", a.unit_name(node)])
+            except Exception:
+                # Retry on the next agent cycle instead of leaving the new
+                # configuration on disk while the old process keeps running.
+                if previous is not None:
+                    a.write(path, previous, 0o600)
+                raise
+        return []
 
     def facts(self, a, node, p):
-        a.sh(["openssl", "x509", "-in", f"{p.etc}/cert.pem", "-outform", "der", "-out", f"{p.etc}/cert.der"], check=True)
-        with open(a._l(f"{p.etc}/cert.der"), "rb") as f:
-            facts = {"pin_sha256": base64.b64encode(hashlib.sha256(f.read()).digest()).decode()}
+        # Decode the PEM certificate in memory; no DER file needs to be
+        # written into the service-owned configuration directory as root.
+        pem = a.read(f"{p.etc}/cert.pem")
+        match = re.search(r"-----BEGIN CERTIFICATE-----\s*(.*?)\s*-----END CERTIFICATE-----", pem, re.S)
+        if not match:
+            raise ValueError("Hysteria2: не удалось прочитать сертификат")
+        der = base64.b64decode("".join(match.group(1).split()), validate=True)
+        facts = {"pin_sha256": hashlib.sha256(der).hexdigest()}
         prm = node.get("params") or {}
-        stub = f"{p.etc}/stub_password"
-        if a.exists(stub):  # пароли, сгенерированные на узле, возвращаем в панель — иначе в ссылке их не будет
-            facts["password"] = a.read(stub).strip()
-            if str(prm.get("obfs") or "none").lower() != "none":
-                facts["obfs_password"] = facts["password"]
+        facts["self_signed"] = "0" if prm.get("cert_pem") and prm.get("key_pem") else "1"
+        stub = f"{p.etc}/obfs_password"
+        if str(prm.get("obfs") or "none").lower() != "none" and a.exists(stub) and not prm.get("obfs_password"):
+            facts["obfs_password"] = a.read(stub).strip()
         return facts
 
 

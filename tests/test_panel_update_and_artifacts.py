@@ -88,6 +88,19 @@ class TestArtifacts(unittest.TestCase):
         self.assertIn("xray-server-linux-amd64.gz", [x["name"] for x in core.list_artifacts()])
         core.delete_artifact("xray-server-linux-amd64.gz")
 
+    def test_fetch_hysteria_uses_exact_asset_and_architecture(self):
+        fake_rel = {"assets": [
+            {"name": "hysteria-linux-amd64-avx", "browser_download_url": "https://example.invalid/avx"},
+            {"name": "hysteria-linux-amd64", "browser_download_url": "https://example.invalid/amd64"},
+        ]}
+        elf = b"\x7fELF" + os.urandom(4096)
+        with mock.patch.object(artifacts_sync, "_release", return_value=fake_rel), \
+             mock.patch.object(artifacts_sync, "_download", return_value=elf) as download:
+            saved = artifacts_sync.fetch_core("hysteria2", "amd64")["saved"]
+        download.assert_called_once_with("https://example.invalid/amd64")
+        self.assertEqual(saved, ["hysteria-server-linux-amd64.gz"])
+        core.delete_artifact("hysteria-server-linux-amd64.gz")
+
 
 if __name__ == "__main__":
     unittest.main()

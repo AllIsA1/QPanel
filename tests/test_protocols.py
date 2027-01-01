@@ -73,7 +73,31 @@ class TestProtocolsAll19(unittest.TestCase):
         q = parse_qs(urlsplit(link).query)
         self.assertEqual(q["flow"], ["xtls-rprx-vision"])
         self.assertEqual(q["sni"], ["www.microsoft.com"])
+        self.assertEqual(q["fp"], ["chrome"])
         self.assertTrue(protocols.is_deployed("vless", n["params"]))
+
+    def test_vless_spx_defaults_to_root(self):
+        # сервер рецепта ставит dest "/", клиент без spx не совпадёт с целью REALITY
+        n = _node("vless", type="tcp", security="reality", pbk="PBK")
+        q = parse_qs(urlsplit(protocols.build(n, _ctx())).query)
+        self.assertEqual(q["spx"], ["/"])
+
+    def test_vless_drops_flow_and_fp_outside_tcp_tls(self):
+        # ws + reality: flow не имеет смысла, fp нужен только при tls/reality
+        n = _node("vless", type="ws", security="reality", pbk="PBK", path="/ws")
+        q = parse_qs(urlsplit(protocols.build(n, _ctx())).query)
+        self.assertNotIn("flow", q)
+        self.assertEqual(q["fp"], ["chrome"])
+        n = _node("vless", type="tcp", security="none")
+        q = parse_qs(urlsplit(protocols.build(n, _ctx())).query)
+        self.assertNotIn("flow", q)
+        self.assertNotIn("fp", q)
+
+    def test_vless_xhttp_always_carries_mode(self):
+        n = _node("vless", type="xhttp", security="reality", pbk="PBK")
+        q = parse_qs(urlsplit(protocols.build(n, _ctx())).query)
+        self.assertEqual(q["mode"], ["auto"])
+        self.assertNotIn("flow", q)
 
     def test_xray_recipe_reality_parser_and_config(self):
         from agent import recipes
@@ -115,6 +139,18 @@ class TestProtocolsAll19(unittest.TestCase):
         client = cfg["inbounds"][0]["settings"]["clients"][0]
         self.assertEqual(client["flow"], "xtls-rprx-vision")
         self.assertEqual(client["id"], protocols._vless_uuid(_ctx()))
+
+        # A panel-supplied keypair used to generate a new short ID on each
+        # config/facts call, making every REALITY handshake fail.
+        node["params"].update(priv="PANEL_PRIVATE", pbk="PANEL_PUBLIC")
+        rec.config(ag, node, p, [{"user_id": _ctx().user_uuid}])
+        cfg = json.loads(ag.files["/etc/qp/xray.json"])
+        sid = cfg["inbounds"][0]["streamSettings"]["realitySettings"]["shortIds"][0]
+        self.assertEqual(rec.facts(ag, node, p)["sid"], sid)
+        self.assertFalse(rec.config(ag, node, p, [{"user_id": _ctx().user_uuid}]))
+        node["params"]["sid"] = "abcd"
+        rec.config(ag, node, p, [{"user_id": _ctx().user_uuid}])
+        self.assertEqual(rec.facts(ag, node, p)["sid"], "abcd")
 
     def test_hysteria2_gecko_roundtrip(self):
         n = _node(
@@ -176,10 +212,32 @@ class TestProtocolsAll19(unittest.TestCase):
         ag = FakeAgent()
         p = recipes.Paths("/opt/qp", "/opt/qp/bin", "/etc/qp", "/var/lib/qp", "/etc/qp/secrets")
         node = {"id": 7, "host": "hy.example.com", "port": 443, "params": {}}
-        rec.prepare(ag, node, p)
+        users = [{"user_id": _ctx().user_uuid, "cred": _ctx().cred("hysteria2")},
+                 {"user_id": "user-2", "cred": "pass-2"}]
+        rec.prepare(ag, dict(node, allowed=users), p)
         config = ag.files["/etc/qp/config.yml"]
         self.assertIn("type: userpass", config)
         self.assertIn("userpass:", config)
+        self.assertIn(json.dumps(_ctx().user_uuid) + ": " + json.dumps(_ctx().cred("hysteria2")), config)
+        self.assertIn('"user-2": "pass-2"', config)
+        self.assertFalse(rec.config(ag, node, p, list(reversed(users))))
+        self.assertTrue(rec.config(ag, node, p, users[:1]))
+        self.assertNotIn('"user-2"', ag.files["/etc/qp/config.yml"])
+        rec.config(ag, dict(node, params={"password": "shared"}), p, users)
+        self.assertIn('  password: "shared"', ag.files["/etc/qp/config.yml"])
+
+    def test_hysteria_import_preserves_userpass(self):
+        link = "hysteria2://alice:secret@hy.example.com:443?sni=hy.example.com#HY"
+        parsed = protocols.parse_share_link(link)
+        rebuilt = protocols.build(parsed, _ctx())
+        self.assertEqual(urlsplit(rebuilt).username, "alice")
+        self.assertEqual(urlsplit(rebuilt).password, "secret")
+
+    def test_hysteria_self_signed_pin_link(self):
+        pin = "ab" * 32
+        q = parse_qs(urlsplit(protocols.build(_node("hysteria2", pin_sha256=pin, self_signed="1"), _ctx())).query)
+        self.assertEqual(q["pinSHA256"], [pin])
+        self.assertEqual(q["insecure"], ["1"])
 
     def test_trojan_link_imports_as_custom(self):
         # протокол Trojan удалён; trojan://-ссылка импортируется как произвольная

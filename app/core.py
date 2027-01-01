@@ -526,6 +526,25 @@ def _node_view(r) -> dict:
     return d
 
 
+def node_link_params(node: dict) -> dict:
+    """Effective subscription parameters, including safe migration of old facts."""
+    raw = node["params"]
+    facts = node.get("facts") or {}
+    params = {**raw, **facts}
+    if node["protocol"] == "hysteria2":
+        # Older agents published an internal stub as the node password.
+        params.pop("password", None)
+        if raw.get("password"):
+            params["password"] = raw["password"]
+        if raw.get("obfs_password"):
+            params["obfs_password"] = raw["obfs_password"]
+        if not raw.get("cert_id") and facts.get("pin_sha256"):
+            params["self_signed"] = "1"
+    if node["protocol"] == "trusttunnel" and not raw.get("share_link"):
+        params.pop("share_link", None)
+    return params
+
+
 def list_certs(db) -> list[dict]:
     return [dict(r) for r in db.execute("SELECT id, name, created_at FROM certs ORDER BY id DESC")]
 
@@ -690,10 +709,7 @@ def user_nodes(db, u: dict) -> list[dict]:
     out = []
     for r in rows:
         n = _node_view(r)
-        raw = n["params"]
-        n["params"] = {**raw, **n["facts"]}  # ссылки строятся из настроек плюс сообщённое узлом
-        if n["protocol"] == "trusttunnel" and not raw.get("share_link"):
-            n["params"].pop("share_link", None)  # остаток прежней ручной настройки в фактах не должен подменять ссылку панели
+        n["params"] = node_link_params(n)
         out.append(n)
     return extra.expand_nodes(db, out)
 

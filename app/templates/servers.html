@@ -1,6 +1,6 @@
 {% extends "base.html" %}{% from "_icons.html" import icon %}{% from "_ui.html" import meter, upd_bar with context %}{% block body %}
 <div class="page-head"><div><h1>Серверы</h1><p class="lead">Один сервер — внутри его протоколы. Нажмите на строку, чтобы посмотреть состояние и изменить настройки.</p></div>
-<div class="inline" style="margin:0">{% if role=='admin' and servers %}<form method="post" action="/admin/agents/update" style="margin:0" onsubmit="return confirm('Обновить агентов на всех серверах на связи, где версия старее версии в панели? Служба агента перезапустится, протоколы не затрагиваются.')"><button type="submit" class="ghost">{{ icon('refresh', 16) }}Обновить агентов</button></form>{% endif %}
+<div class="inline" style="margin:0">{% if role=='admin' and servers %}<form method="post" action="/admin/agents/update" style="margin:0" onsubmit="return confirm('Обновить агентов на всех серверах на связи, где версия старее версии в панели? Служба агента перезапустится; при изменении конфигурации протокола может кратковременно перезапуститься и его служба.')"><button type="submit" class="ghost">{{ icon('refresh', 16) }}Обновить агентов</button></form>{% endif %}
 <button type="button" data-open-modal="addserver">{{ icon('plus', 16) }}Добавить сервер</button></div></div>
 
 <div class="card fade">

@@ -6,6 +6,7 @@ import gzip
 import io
 import json
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -138,11 +139,125 @@ def _elf(data: bytes) -> bytes:
     return _gz(data)
 
 
-def _go_build(repo: str, ref: str, pkg: str, out: str, env_extra: dict | None = None, sub: str = "") -> dict:
-    """Клонирует и собирает бинарь для amd64+arm64; {arch: gz}. sub - подкаталог с go.mod."""
-    go = shutil.which("go") or next((p for p in ("/usr/local/go/bin/go", "/usr/lib/go/bin/go") if os.path.isfile(p)), None)
-    if not go:
-        raise RuntimeError("нужен Go на панели: поставьте go >= 1.26 (для crosspool - 1.27)")
+# ---------------------------------------------------------------- Go на панели
+# olcRTC, OpenFlux, QWDTT и Crossloom релизных бинарников не публикуют: панель собирает их
+# из исходников. Раньше при отсутствии Go загрузка просто падала с просьбой «поставьте go»,
+# поэтому olcRTC не собирался на чистом сервере. Теперь Go докачивается сам в /opt/qpanel-go:
+# каталог панели (/opt/qpanel) при обновлении перезаписывается из архива релиза, а Go вне него.
+GO_DIR = os.environ.get("QPANEL_GO_DIR", "/opt/qpanel-go")
+GO_DL = "https://go.dev/dl"
+_go_lock = threading.Lock()
+
+
+def _go_arch() -> str:
+    m = platform.machine().lower()
+    return {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64"}.get(m, "")
+
+
+def _go_version() -> str:
+    """Последняя стабильная версия Go. Спрашиваем go.dev; без сети - версия из настроек."""
+    try:
+        data = _fetch_json(f"{GO_DL}/?mode=json")
+        for item in data:
+            if item.get("stable") and not item.get("rc"):
+                return str(item["version"])
+    except Exception:  # noqa: BLE001 - сеть может не пускать, тогда работает запасная версия
+        pass
+    fallback = os.environ.get("QPANEL_GO_VERSION", "go1.27.5").strip() or "go1.27.5"
+    return fallback if fallback.startswith("go") else f"go{fallback}"
+
+
+def _go_binary() -> str:
+    """Путь к готовому go. Ищет системный, затем свой в GO_DIR."""
+    found = shutil.which("go")
+    if found:
+        return found
+    for path in (f"{GO_DIR}/go/bin/go", "/usr/local/go/bin/go", "/usr/lib/go/bin/go"):
+        if os.path.isfile(path) and os.access(path, os.X_OK):
+            return path
+    return ""
+
+
+def ensure_go(min_version: str = "") -> str:
+    """Возвращает путь к go, при необходимости скачивая официальный архив в GO_DIR.
+
+    min_version - например «1.27»: если установленный старше, ставится свежий. Так рецепт
+    не упирается в версию, которую когда-то поставили руками.
+    """
+    with _go_lock:
+        have = _go_binary()
+        if have and not _go_older(have, min_version):
+            return have
+        arch = _go_arch()
+        if not arch:
+            raise RuntimeError(f"сборка из исходников не поддерживается на архитектуре {platform.machine()}")
+        version = _go_version()
+        name = f"{version}.linux-{arch}.tar.gz"
+        os.makedirs(GO_DIR, exist_ok=True)
+        tmp = tempfile.mkdtemp(prefix=".go-", dir=GO_DIR)
+        try:
+            archive = os.path.join(tmp, name)
+            with urllib.request.urlopen(urllib.request.Request(
+                    f"{GO_DL}/{name}", headers={"User-Agent": f"QPanel/{_panel_version()}"}), timeout=600) as resp, \
+                    open(archive, "wb") as out:
+                shutil.copyfileobj(resp, out, 1 << 20)
+            target = os.path.join(GO_DIR, "go")
+            staging = os.path.join(tmp, "go")
+            with tarfile.open(archive, mode="r:gz") as tf:  # архив Go: один каталог go/ с bin, pkg, src
+                tf.extractall(tmp, filter="data")
+            if not os.path.isfile(os.path.join(staging, "bin", "go")):
+                raise RuntimeError("в архиве Go нет go/bin/go")
+            if os.path.isdir(target):  # прежнюю версию убираем: Go не обновляется поверх самого себя
+                shutil.rmtree(target, ignore_errors=True)
+            os.replace(staging, target)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+        binary = os.path.join(target, "bin", "go")
+        os.chmod(binary, 0o755)
+        probe = subprocess.run([binary, "version"], capture_output=True, text=True)
+        if probe.returncode:
+            raise RuntimeError(f"скачанный Go не запускается: {(probe.stderr or probe.stdout).strip()[:200]}")
+        return binary
+
+
+def _go_older(binary: str, min_version: str) -> bool:
+    """Нужен ли более новый Go, чем установленный (min_version вида «1.27» или пусто)."""
+    if not min_version:
+        return False
+    try:
+        text = subprocess.run([binary, "version"], capture_output=True, text=True, timeout=20).stdout
+    except (OSError, subprocess.SubprocessError):
+        return True
+    m = re.search(r"go(\d+)\.(\d+)", text)
+    if not m:
+        return True
+    # «1.27», «1.27.3», «go1.26.3» - сравниваем по мажору и минору, патч не важен: go.mod
+    # в старых версиях патч-версию игнорирует и сборка проходит
+    want = re.search(r"(\d+)\.(\d+)", min_version.strip())
+    if not want:
+        return False
+    return (int(m.group(1)), int(m.group(2))) < (int(want.group(1)), int(want.group(2)))
+
+
+def go_status() -> dict:
+    """Состояние Go для страницы «Серверные части»: есть ли, какой версии, где."""
+    binary = _go_binary()
+    if not binary:
+        return {"installed": False, "path": "", "version": ""}
+    try:
+        text = subprocess.run([binary, "version"], capture_output=True, text=True, timeout=20).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        text = ""
+    return {"installed": True, "path": binary, "version": text}
+
+
+def _go_build(repo: str, ref: str, pkg: str, out: str, env_extra: dict | None = None, sub: str = "",
+              min_go: str = "1.26") -> dict:
+    """Клонирует и собирает бинарь для amd64+arm64; {arch: gz}. sub - подкаталог с go.mod.
+
+    Go при отсутствии скачивается в GO_DIR (см. ensure_go): протокол ставится на чистом сервере.
+    """
+    go = ensure_go(min_go)
     with tempfile.TemporaryDirectory() as td:
         cmd = ["git", "clone", "--depth", "1"]
         if ref:
@@ -227,10 +342,19 @@ def fetch_core(key: str, arch: str = "all") -> dict:
     elif kind == "qwdt":
         out = _go_build("yanisplugg/yptun", "rust-core", ".", "wdtt-server", sub="wdtt-server")
     elif kind == "olcrtc":
-        out = _go_build("ghostlane-project/olcrtc", _OLCRTC_TAG, "./cmd/olcrtc", "olcrtc")
+        # go.mod olcRTC требует 1.26.3: старый Go из дистрибутива (1.22 у Debian 12) сборку не тянет
+        out = _go_build("ghostlane-project/olcrtc", _OLCRTC_TAG, "./cmd/olcrtc", "olcrtc", min_go="1.26")
     elif kind == "hysteria":
         rel = _release("apernet/hysteria")
-        out = {arch: _gz(_download(_asset(rel, f"hysteria-linux-{arch}"))) for arch in ("amd64", "arm64")}
+        out = {}
+        for a in ("amd64", "arm64"):
+            if arch not in ("all", a):
+                continue
+            name = f"hysteria-linux-{a}"
+            asset = next((item for item in rel.get("assets") or [] if item.get("name") == name), None)
+            if not asset or not asset.get("browser_download_url"):
+                raise RuntimeError(f"в релизе {rel.get('tag_name', '?')} нет ассета {name}")
+            out[a] = _elf(_download(asset["browser_download_url"]))
     elif kind == "shadowsocks":
         rel = _release("shadowsocks/shadowsocks-rust")
         ver = (rel.get("tag_name") or "").lstrip("v")
@@ -257,7 +381,7 @@ def fetch_core(key: str, arch: str = "all") -> dict:
 
 def _crosspool_build() -> dict:
     # crossloom: go.work с вложенными модулями; собираем cmd/crossloom из корня воркспейса
-    return _go_build("crossloom/crossloom", "", "./cmd/crossloom", "crossloom")
+    return _go_build("crossloom/crossloom", "", "./cmd/crossloom", "crossloom", min_go="1.27")
 
 
 # --- фоновые загрузки -------------------------------------------------------
