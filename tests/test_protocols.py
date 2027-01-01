@@ -140,6 +140,47 @@ class TestProtocolsAll19(unittest.TestCase):
         self.assertEqual(parsed["params"]["mport"], "20000-30000")
         self.assertTrue(parsed["params"]["insecure"])
 
+    def test_hysteria2_userpass_roundtrip(self):
+        n = _node("hysteria2")
+        link = protocols.build(n, _ctx())
+        uri = urlsplit(link)
+        self.assertEqual(uri.username, _ctx().user_uuid)
+        self.assertEqual(uri.password, _ctx().cred("hysteria2"))
+        parsed = protocols.parse_share_link(link)
+        self.assertEqual(parsed["params"]["username"], _ctx().user_uuid)
+        self.assertEqual(parsed["params"]["password"], _ctx().cred("hysteria2"))
+
+    def test_hysteria2_recipe_uses_userpass_for_panel_users(self):
+        from agent import recipes
+
+        class FakeAgent:
+            def __init__(self):
+                self.files = {}
+
+            def exists(self, path):
+                return path in self.files
+
+            def read(self, path):
+                return self.files[path]
+
+            def write(self, path, text, mode=0o600):
+                self.files[path] = text
+
+            def sh(self, cmd, check=True, stdin=None):
+                if cmd[:2] == ["openssl", "req"]:
+                    self.files[cmd[cmd.index("-keyout") + 1]] = "key"
+                    self.files[cmd[cmd.index("-out") + 1]] = "cert"
+                return 0, ""
+
+        rec = recipes.RECIPES["hysteria2"]
+        ag = FakeAgent()
+        p = recipes.Paths("/opt/qp", "/opt/qp/bin", "/etc/qp", "/var/lib/qp", "/etc/qp/secrets")
+        node = {"id": 7, "host": "hy.example.com", "port": 443, "params": {}}
+        rec.prepare(ag, node, p)
+        config = ag.files["/etc/qp/config.yml"]
+        self.assertIn("type: userpass", config)
+        self.assertIn("userpass:", config)
+
     def test_trojan_link_imports_as_custom(self):
         # протокол Trojan удалён; trojan://-ссылка импортируется как произвольная
         parsed = protocols.parse_share_link("trojan://pw@tr.example.com:443?security=reality&pbk=TRPBK&sid=01&spx=%2Fr#TR")

@@ -1645,7 +1645,9 @@ class Xray(Base):
         elif sec == "reality" and net == "tcp":
             for c in clients:
                 c["flow"] = "xtls-rprx-vision"
-        ss = {"network": net, "security": sec, "fingerprint": fp}
+        # fingerprint is a client-side uTLS option.  It is not a valid
+        # server streamSettings field and recent Xray versions reject it.
+        ss = {"network": net, "security": sec}
         if sec == "reality":
             ss["realitySettings"] = {
                 "dest": f"{sni}:443",
@@ -1761,9 +1763,18 @@ class Hysteria2(Base):
                 a.write(stub, secrets.token_urlsafe(24) + "\n", 0o600)
             opw = a.read(stub).strip()
         users = [(str(u.get("user") or u.get("id") or f"user{i}"), str(u.get("cred") or "")) for i, u in enumerate(node.get("allowed", []))]
-        users = [(u, c) for u, c in users if c] or [("default", (passwords or [secrets.token_urlsafe(24)])[0])]
+        users = [(u, c) for u, c in users if c]
         cfg = [f"listen: 0.0.0.0:{int(node['port'])}", "tls:", f"  cert: {p.etc}/cert.pem", f"  key: {p.etc}/key.pem",
-               "auth:", "  type: password", f"  password: {json.dumps(passwords[0])}"]
+               "auth:"]
+        if str(prm.get("password") or "").strip():
+            # A node-wide password is intentionally a single-password Hysteria auth.
+            cfg += ["  type: password", f"  password: {json.dumps(passwords[0])}"]
+        else:
+            # Panel links carry user:password.  Keeping userpass here is essential:
+            # password-only auth would accept only the first user's credential.
+            users = users or [("default", passwords[0])]
+            cfg += ["  type: userpass", "  userpass:"]
+            cfg += [f"    {json.dumps(u)}: {json.dumps(c)}" for u, c in users]
         obfs = str(prm.get("obfs") or "none").lower()
         if obfs != "none":
             cfg += ["obfs:", f"  type: {obfs}", f"  {obfs}:", f"    password: {json.dumps(opw or 'default-psk-0123456789')}"]

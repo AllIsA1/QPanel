@@ -529,7 +529,12 @@ def hysteria2(node: dict, p: dict, ctx: Ctx) -> str:
         q.append(("insecure", "1"))
     host = f"[{node['host']}]" if ":" in str(node["host"]) and not str(node["host"]).startswith("[") else node["host"]
     query = f"?{urlencode(q)}" if q else ""
-    return f"hysteria2://{quote(password, safe='')}@{host}:{port}{query}#{_frag(ctx, node)}"
+    # With per-user credentials the server uses Hysteria's userpass auth.  Keep
+    # the colon as the URI user/password separator; escaping the whole pair
+    # makes clients send the UUID as the password and fail authentication.
+    user = str(ctx.user_uuid) if not p.get("password") else ""
+    auth = f"{quote(user, safe='')}:{quote(password, safe='')}" if user else quote(password, safe='')
+    return f"hysteria2://{auth}@{host}:{port}{query}#{_frag(ctx, node)}"
 
 
 # --- 17. Shadowsocks (внешний сервер): SIP002 ss://base64url(method:password)@host:port#имя
@@ -1000,8 +1005,12 @@ def parse_share_link(raw_link: str, fallback_name: str = "") -> dict:
 
     if scheme in ("hysteria2", "hy2"):
         host, port = _host_port(443)
+        # userpass links are username:password@host.  Password-only links
+        # retain the old form and have no username component.
+        auth_password = unquote(u.password or u.username or "")
         params = {
-            "password": unquote(u.username or ""),
+            "username": unquote(u.username or "") if u.password else "",
+            "password": auth_password,
             "sni": q.get("sni") or "",
             "alpn": q.get("alpn") or "h3",
             "obfs": (q.get("obfs") or "none").lower(),
